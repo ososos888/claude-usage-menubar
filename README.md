@@ -5,7 +5,7 @@
 A tiny native macOS menu bar app that always shows your Claude subscription (Pro/Max/Team) usage — and your OpenAI Codex usage next to it when you're signed in to both. No more opening Settings → Usage every time — see your session/weekly usage and the time left until reset at a glance.
 
 <p align="center">
-  <img src="docs/preview.svg" width="560" alt="Menu bar showing 's14% · w25% · ⏳3:58' with an open dropdown listing session, weekly, and actions">
+  <img src="docs/preview.svg" width="620" alt="Menu bar showing 'C 14% ⏳3:58 · X 83% ⏳2:47', each on a weekly-usage band with a small ▼ marking the point in the week and a neon line under the provider in use, above an open dropdown with Claude and Codex side by side: a trend chart, pace bars and readings for each">
 </p>
 
 ```
@@ -15,65 +15,74 @@ s14% · w25% · ⏳3:58
 `s` = session (5-hour rolling), `w` = weekly, `⏳` = time left until the session resets, as `h:mm`. Click it for the details dropdown:
 
 ```
-Session: 14% used · 3h 58m left
-Weekly (all models): 25% used · 4d 14h left
-Weekly (Fable): 0%
+CLAUDE
+Session      14%        0.7× pace · 3h 58m
+[██▏      |                              ]
+     1h      2h      3h      4h      5h
+at this pace: ~68% by reset
+Weekly       25%        0.7× pace · 4d 14h
+[████▌       |                           ]
+at this pace: ~72% by reset
+Fable         0%
+updated 14:12
 ─────────────
-Updated: 2026-07-27T01:19:00Z
 Refresh now
 Copy status
 Open usage page
 ─────────────
 ✓ Animations
   Compact (session only)
-Trend chart             ▸
-Usage alerts            ▸
+  Panel style           ▸
+  Usage alerts          ▸
 ✓ Start at login
 ─────────────
 Check for Updates…
-About (v1.8.1)
+About (v1.9.0)
 Quit
 ```
 
 Signed in to the [Codex CLI](https://developers.openai.com/codex/cli/) as well, both are shown — session usage and time left for each, tagged `C` for Claude and `X` for Codex:
 
 ```
-C 14% ⧗3:58 · X 83% ⧗2:47
+C 14% ⏳3:58 · X 83% ⏳2:47
 ```
 
 ```
-Session trend (this window)
-[Claude chart]
-[Codex chart]
+CLAUDE                          │ CODEX
+[trend chart]                   │ [trend chart]
+Session  14%  0.7× pace · 3h58m │ Session  83%  1.9× pace · 2h47m
+[██▏   |                      ] │ [████████████|███▋            ]
+Weekly   25%  0.7× pace · 4d14h │ Weekly   33%  1.8× pace · 5d17h
+[████▌     |                  ] │ [██|██▌                       ]
+Fable     0%                    │ Plan   plus   2 resets available
+updated 14:12                   │ updated 14:12
+─────────────
 Enlarge graph
 ─────────────
-CLAUDE
-Session: 14% used · 3h 58m left
-Weekly (all models): 25% used · 4d 14h left
-Weekly (Fable): 0%
-CODEX
-Session: 83% used · 2h 47m left
-Weekly: 33% used · 5d 17h left
-Plan: plus · 2 rate-limit resets available
-─────────────
-Updated: Claude 2026-09-09T08:39:04Z · Codex 2026-09-09T08:39:55Z
 Refresh now
 Copy status
 Open usage page        ▸
 ─────────────
 ✓ Animations
   Compact (session only)
-Menu bar                ▸
-Trend chart             ▸
-Usage alerts            ▸
+  Menu bar              ▸
+  Panel style           ▸
+  Trend chart           ▸
+  Usage alerts          ▸
 ✓ Start at login
 ─────────────
 Check for Updates…
-About (v1.8.1)
+About (v1.9.0)
 Quit
 ```
 
-Weekly percentages move to the dropdown in the two-provider bar — four percentages plus two clocks is more width than a menu bar should take. Nothing changes if you don't use Codex: no CLI, or signed out, and the widget stays exactly as it was.
+In the two-provider bar each provider's weekly usage is drawn rather than written: its figures sit on a **weekly band** filled to the weekly percentage — four percentages plus two clocks is more width than a menu bar should take. Nothing changes if you don't use Codex: no CLI, or signed out, and the widget stays exactly as it was.
+
+Three things on the bar, all drawn outside the figures so they never cover a number:
+
+- **Weekly band** — deep orange for Claude, deep blue for Codex, split into seven daily cells and filled to the weekly percentage. Figures over the fill turn white; the empty track is neutral grey, so the band stays visible over any wallpaper.
+- **▼ now** — a small marker above the band at how far through the weekly window you are. Fill past the marker means you're ahead of an even pace. A rolling limit with no reset boundary gets no marker.
+- **In-use line** — while a provider's usage is climbing, a neon line (orange for Claude, cyan for Codex) runs under its band with a soft gap flowing through it. Its speed follows the usage slope over the last 10 minutes: slow when usage barely moves, faster as it climbs (0.5×–3×). It turns off after 5 minutes without a rise.
 
 No third-party app like SwiftBar required. Because it only reads a local file, it triggers virtually no macOS permission prompts.
 
@@ -81,10 +90,12 @@ Extras (all lightweight, from the menu):
 
 - **Usage trend** — a mini line chart of the current window's usage at the top of the dropdown; resets when the window does. Both axes are fixed — the whole measured window across, the full 0–100% budget up (gridlines every 25%) — so the shape is comparable between windows. The x-axis follows the window the plan actually meters: `0h…5h` for a 5-hour window, `0d…7d` for a weekly one. A dashed **even-pace** diagonal (0% at the start → 100% at the reset) shows whether you're on track: below it the budget lasts the window, above it it runs out early.
 - **Limits without a boundary** — some limits roll rather than reset: Codex reports `resetsAt` as the moment the oldest counted usage ages out, so a weekly limit with little usage keeps answering "now + 7 days". There is no window start to count from, so the chart pins its right edge to the present and the axis counts down (`7d … 1d … now`), the even-pace diagonal is dropped (nothing to climb towards), and usage is drawn as reported rather than held at its running peak — over a week, a drop is real roll-off, not noise.
+- **Side-by-side panels** — the dropdown lays the providers out as columns (header, chart, bars, rows), so Claude and Codex can be compared line by line instead of scrolled past.
+- **Pace bars** — each window as a bar whose fill is split per hour (session) or per day (week), so a wide segment is a steep stretch; a `|` marks even pace, the trailing `0.7× pace` is coloured green / orange / red, and a line underneath projects where the pace leads (`at this pace: out ~14:39`, or `~68% by reset`). **Panel style** picks trend chart, pace bars, or both.
 - **Enlarge** — click the trend chart (or "Enlarge graph") to open a larger floating window.
 - **Codex alongside Claude** — when the Codex CLI is installed and signed in, whatever rate-limit windows its plan meters are collected and shown next to Claude's, with their own trend chart, alerts, and usage-page link. Plans differ: some meter a rolling 5-hour window plus a weekly one, others only a weekly one. The app reads the window length from the payload and follows it — the row is labeled `Session` or `Weekly` accordingly, an unmetered window gets no row at all, and the chart's x-axis switches between hours and days.
-- **Display options** — **Menu bar** picks which providers reach the bar (Claude + Codex / Claude only / Codex only); **Trend chart** picks how the charts are drawn (two stacked charts / one overlaid chart with a legend / one provider only / off). Both are persisted, and the two-provider entries appear only once Codex is readable. Overlaying needs a shared x-axis, so providers measuring windows of different lengths (a 5-hour one against a weekly one) get a chart each regardless — squeezing a 5-hour line into the first 3% of a weekly plot would show nothing.
-- **Provider colors** — Claude is orange, Codex is blue, wherever the two appear together: the `C` / `X` tags on the menu bar and the trend lines (and their legend) in the dropdown. Each hue has a darker shade for light appearance and a lighter one for dark.
+- **Display options** — **Menu bar** picks which providers reach the bar (Claude + Codex / Claude only / Codex only); **Panel style** picks chart, pace bars, or both; **Trend chart** picks how the charts are drawn (two stacked charts / one overlaid chart with a legend / one provider only / off). Both are persisted, and the two-provider entries appear only once Codex is readable. Overlaying needs a shared x-axis, so providers measuring windows of different lengths (a 5-hour one against a weekly one) get a chart each regardless — squeezing a 5-hour line into the first 3% of a weekly plot would show nothing.
+- **Provider colors** — Claude is orange, Codex is blue, wherever the two appear together: the `C` / `X` tags and weekly bands on the menu bar and the trend lines (and their legend) in the dropdown. Each hue has a darker shade for light appearance and a lighter one for dark.
 - **Per-item colors** — session %, weekly %, and time-left are each colored by their own state (session/weekly: 60%+ orange, 80%+ red; time: orange within 60 min of reset, red within 15 min).
 - **Tooltip** — hover the icon for the full breakdown without clicking.
 - **Copy status** — copies exactly what the menu bar reads, so a pasted status always matches the screen (`s14% · w25% · 3:58`, or `C 14% 3:58 · X 83% 2:47` with both providers).
@@ -130,7 +141,7 @@ cd claude-usage-menubar
 ./install.sh
 ```
 
-`install.sh` registers the collector daemons and builds/installs the menu bar app with auto-start. When it's done, the menu bar shows `s..% · w..% · ⏳..`.
+`install.sh` registers the collector daemons and builds/installs the menu bar app with auto-start. When it's done, the menu bar shows `s..% · w..% · ⏳..` (or `C ..% ⏳.. · X ..% ⏳..` once Codex is signed in too).
 
 ## Layout
 
@@ -140,7 +151,7 @@ cd claude-usage-menubar
 | `collect-codex.sh` | Same contract for Codex: asks the Codex app-server for `account/rateLimits/read` and writes `~/.claude-usage/codex-usage.json`. Uses the same key names, so one parser reads both providers |
 | `com.user.claude-usage.plist` | launchd agent. Runs `collect.sh` every minute; starts at login |
 | `com.user.codex-usage.plist` | launchd agent for `collect-codex.sh`. Installed always; exits immediately when Codex isn't there |
-| `standalone/*.swift` | App source, split by concern: `UsageLogic.swift` (pure logic), `HourglassIcon.swift` (icon drawing), `SparkChartView.swift` (trend chart), `AppDelegate.swift` (controller), `main.swift` (entry) |
+| `standalone/*.swift` | App source, split by concern: `UsageLogic.swift` (pure logic), `HourglassIcon.swift` (icon drawing), `WeeklyBandImage.swift` (weekly band, ▼ marker, in-use line), `SparkChartView.swift` (trend chart), `UsagePanelView.swift` (dropdown panels and pace bars), `AppDelegate.swift` (controller), `main.swift` (entry) |
 | `standalone/build.sh` | Compiles `standalone/*.swift` → `~/Applications/ClaudeUsageBar.app` → registers launchd auto-start |
 | `tests/run.sh` | Unit tests for the pure logic (plain `swiftc`, no XCTest/SPM) |
 | `uninstall.sh` | Removes the agents, app, and data dir (guarded; supports `--dry-run` / `-y`) |
@@ -152,9 +163,10 @@ cd claude-usage-menubar
 - **Collection interval**: `StartInterval` (seconds) in `com.user.claude-usage.plist` and `com.user.codex-usage.plist`. Default 60.
 - **Display refresh**: the `Timer` interval in `AppDelegate.swift` (default 30s).
 - **Color thresholds**: `level(forPct:)` and `timeLevel(_:)` in `UsageLogic.swift`. Each item is colored independently — session % and weekly % at 60%+ orange / 80%+ red; time-left at ≤60 min orange / ≤15 min red.
-- **Provider colors**: `claudeInk` / `codexInk` in `AppDelegate.swift`, each a light/dark pair. They drive both the menu bar tags and the chart lines, so changing one changes both.
+- **Provider colors**: `claudeInk` / `codexInk` in `AppDelegate.swift`, each a light/dark pair. They drive both the menu bar tags and the chart lines, so changing one changes both. The weekly band fill is `claudeBandFill` / `codexBandFill`, and the in-use line `claudeLine` / `codexLine`.
+- **In-use line speed**: `shimmerSpeed(pace:)` and `usagePaceLookback` in `UsageLogic.swift` (0.5× + pace, capped at 3×, over the last 10 minutes); the base pass length is `shimmerPeriod` in `AppDelegate.swift` (2 s).
 - **Provider tags**: `Provider.tag` in `UsageLogic.swift` (`C` / `X`), used only in the two-provider bar.
-- **Animations**: toggle from the menu ("Animations", persisted across launches). When on, the icon is a drawn hourglass whose sand tracks session time left (stepped ~hourly), spins while a session is resetting, flips one full turn when you hit "Refresh now", and the text pulses when a percentage changes. When off, a plain ⏳/↻ emoji with no motion. A status item has exactly one image slot, so with both providers on the bar the hourglass is drawn **inline in the title** instead — smaller, since it shares the line with text — which is how each provider gets its own. The reset spinner and the refresh flip need the image slot, so they run only in single-provider mode; a resetting provider is marked `↻` instead.
+- **Animations**: toggle from the menu ("Animations", persisted across launches). When on, the icon is a drawn hourglass whose sand tracks session time left (stepped ~hourly), spins while a session is resetting, flips one full turn when you hit "Refresh now", and the text pulses when a percentage changes. When on, the in-use line also flows under the weekly band of a provider in use. When off, a plain ⏳/↻ emoji with no motion. A status item has exactly one image slot, so with both providers on the bar the hourglass is drawn **inline in the title** instead — smaller, since it shares the line with text — which is how each provider gets its own. The reset spinner and the refresh flip need the image slot, so they run only in single-provider mode; a resetting provider is marked `↻` instead.
 
 After editing, run `./standalone/build.sh` to rebuild and apply immediately.
 
@@ -199,7 +211,7 @@ rm -rf ~/Applications/ClaudeUsageBar.app ~/.claude-usage
 
 ## Versioning
 
-This project follows [Semantic Versioning](https://semver.org/). See [CHANGELOG.md](CHANGELOG.md). Current version: **1.8.1**.
+This project follows [Semantic Versioning](https://semver.org/). See [CHANGELOG.md](CHANGELOG.md). Current version: **1.9.0**. Release notes for each version are on the [Releases](https://github.com/ososos888/claude-usage-menubar/releases) page.
 
 ## License
 

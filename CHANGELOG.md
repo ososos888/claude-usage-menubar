@@ -6,28 +6,32 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-04
+
 ### Added
-- **A small ▼ above the weekly band marks how far through the week now is.** Fill past the
-  marker means usage is ahead of an even pace. It is drawn on the menu bar background in menu
-  bar ink, clear of the figures, and is omitted on a rolling limit, which has no reset to count
-  towards. The band is slimmer (cap height + 3 pt) to make room above and below it.
+- **Weekly bands on the menu bar.** Each provider's figures sit on a band filled to its weekly
+  usage, one cell per day: deep orange for Claude, deep blue for Codex, figures over the fill
+  in white, and a neutral track so the band stays visible over a wallpaper of the same hue.
+  Weekly usage is visible in the two-provider bar without spending width on more percentages.
+- **A small ▼ above each band marks how far through the week now is.** Fill past it means
+  usage is ahead of an even pace. A rolling limit, which has no reset to count towards, gets
+  no marker.
+- **An "in use" line.** While a provider's usage is rising, a neon line (orange / cyan) runs
+  just under its band with a soft gap flowing through it, clear of the figures. Its speed
+  follows the usage slope over the last 10 minutes, relative to the window (1.0 = the rate that
+  uses the window up over its length, 20%/h on a 5-hour session): 0.5x + slope, from 0.5x when
+  flat (4 s per pass) to 3x at 2.5 (50%/h on a 5-hour session). It stops 5 minutes after the
+  last rise, and a restart picks the state back up from the saved trend.
+- **The dropdown shows the providers side by side**, one column each (header, chart, bars,
+  rows), so they can be compared line by line.
+- **Pace bars.** Each window drawn as a bar whose fill is split per hour or per day, with an
+  even-pace marker, a coloured pace ratio, and a projection (`at this pace: out ~14:39` /
+  `~68% by reset`). **Panel style** picks chart, bars, or both.
 
 ### Changed
-- **Weekly bands use deeper orange and blue**, drawn nearly opaque, with every figure over the
-  fill in white.
-- **"In use" is a thin flowing line instead of a sheen.** A neon line in the provider's
-  colour (orange / cyan) (2 pt, with a near-white core and a glow above) runs just under the band,
-  on the menu bar background, with a soft gap travelling through
-  it left to right without pause (2 s per pass at 1x), clear of the figures.
-- **Its speed follows the usage slope.** Over the last 10 minutes, usage growth is measured
-  relative to the window (1.0 = the rate that uses the window up over its length, 20%/h on a
-  5-hour session), and the speed follows it both ways: 0.5x + pace, from 0.5x for a flat
-  reading (4 s per pass) up to 3x at pace 2.5 (50%/h on a 5-hour session).
-- The weekly band's track and day dividers are drawn in neutral menu bar ink rather than the
-  brand colour, so the bar stays visible over a wallpaper of the same hue.
-- The animation timer runs with zero tolerance.
-- A restart restores the "in use" state from the saved session trend (a rise in the last
-  5 minutes) instead of waiting for the next rise.
+- Overlaying two providers falls back to a chart each when their windows differ in length.
+  One shared x-axis cannot be true for both, and a 5-hour line drawn across a weekly domain
+  collapses into the first few percent of the plot.
 
 ### Fixed
 - **A rolling weekly limit put the whole trend line on the y-axis.** Codex reports `resetsAt`
@@ -60,11 +64,6 @@ All notable changes to this project are documented here. This project adheres to
   and capped at 600 points, so a 7-day window filled the cap in eight hours and the chart
   showed only its tail. The interval is now derived from the window length (~17 min for a
   week), with the cap left as the safety net it was meant to be.
-
-### Changed
-- Overlaying two providers falls back to a chart each when their windows differ in length.
-  One shared x-axis cannot be true for both, and a 5-hour line drawn across a weekly domain
-  collapses into the first few percent of the plot.
 
 ## [1.8.1] - 2026-09-16
 
@@ -404,6 +403,13 @@ All notable changes to this project are documented here. This project adheres to
 - Color thresholds in the menu bar (80%+ red, 60%+ orange).
 - Optional SwiftBar plugin (`swiftbar/claude_usage.1m.sh`) for users who prefer SwiftBar.
 
+[Unreleased]: https://github.com/ososos888/claude-usage-menubar/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.9.0
+[1.8.1]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.8.1
+[1.8.0]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.8.0
+[1.7.0]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.7.0
+[1.6.1]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.6.1
+[1.6.0]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.6.0
 [1.5.0]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.5.0
 [1.4.4]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.4.4
 [1.4.3]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.4.3
