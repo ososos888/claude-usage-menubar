@@ -37,7 +37,7 @@ Open usage page
 ✓ Start at login
 ─────────────
 Check for Updates…
-About (v1.9.1)
+About (v1.9.2)
 Quit
 ```
 
@@ -72,7 +72,7 @@ Open usage page        ▸
 ✓ Start at login
 ─────────────
 Check for Updates…
-About (v1.9.1)
+About (v1.9.2)
 Quit
 ```
 
@@ -82,7 +82,7 @@ Three things on the bar, all drawn outside the figures so they never cover a num
 
 - **Weekly band** — deep orange for Claude, deep blue for Codex, split into seven daily cells and filled to the weekly percentage. Figures over the fill turn white; the empty track is neutral grey, so the band stays visible over any wallpaper.
 - **▼ now** — a small marker above the band at how far through the weekly window you are. Fill past the marker means you're ahead of an even pace. A rolling limit with no reset boundary gets no marker.
-- **In-use line** — while a provider's usage is climbing, a neon line (orange for Claude, cyan for Codex) runs under its band with a soft gap flowing through it. Its speed follows the usage slope over the last 10 minutes: slow when usage barely moves, faster as it climbs (0.5×–3×). It turns off after 5 minutes without a rise.
+- **In-use line** — while a provider's usage is climbing, a neon line (orange for Claude, cyan for Codex) runs under its band with a soft gap flowing through it. Its speed follows the usage slope over the last 10 minutes: slow when usage barely moves, faster as it climbs (0.5×–3×). It turns off after 5 minutes without a rise. The motion is a Core Animation animation that runs in the system compositor, so the app itself stays under 1% CPU while it plays.
 
 No third-party app like SwiftBar required. Because it only reads a local file, it triggers virtually no macOS permission prompts.
 
@@ -151,7 +151,7 @@ cd claude-usage-menubar
 | `collect-codex.sh` | Same contract for Codex: asks the Codex app-server for `account/rateLimits/read` and writes `~/.claude-usage/codex-usage.json`. Uses the same key names, so one parser reads both providers |
 | `launchd/com.user.claude-usage.plist` | launchd agent. Runs `collect.sh` every minute; starts at login |
 | `launchd/com.user.codex-usage.plist` | launchd agent for `collect-codex.sh`. Installed always; exits immediately when Codex isn't there |
-| `standalone/*.swift` | App source, split by concern: `UsageLogic.swift` (pure logic), `HourglassIcon.swift` (icon drawing), `WeeklyBandImage.swift` (weekly band, ▼ marker, in-use line), `SparkChartView.swift` (trend chart), `UsagePanelView.swift` (dropdown panels and pace bars), `AppDelegate.swift` (controller), `main.swift` (entry) |
+| `standalone/*.swift` | App source, split by concern: `UsageLogic.swift` (pure logic), `HourglassIcon.swift` (icon drawing), `WeeklyBandImage.swift` (weekly band, ▼ marker), `InUseLineView.swift` (the animated in-use line), `SparkChartView.swift` (trend chart), `UsagePanelView.swift` (dropdown panels and pace bars), `AppDelegate.swift` (controller), `main.swift` (entry) |
 | `standalone/build.sh` | Compiles `standalone/*.swift` → `~/Applications/ClaudeUsageBar.app` → registers launchd auto-start |
 | `tests/run.sh` | Unit tests for the pure logic (plain `swiftc`, no XCTest/SPM) |
 | `uninstall.sh` | Removes the agents, app, and data dir (guarded; supports `--dry-run` / `-y`) |
@@ -211,7 +211,7 @@ rm -rf ~/Applications/ClaudeUsageBar.app ~/.claude-usage
 
 ## Versioning
 
-This project follows [Semantic Versioning](https://semver.org/). See [CHANGELOG.md](CHANGELOG.md). Current version: **1.9.1**. Release notes for each version are on the [Releases](https://github.com/ososos888/claude-usage-menubar/releases) page.
+This project follows [Semantic Versioning](https://semver.org/). See [CHANGELOG.md](CHANGELOG.md). Current version: **1.9.2**. Release notes for each version are on the [Releases](https://github.com/ososos888/claude-usage-menubar/releases) page.
 
 ## License
 

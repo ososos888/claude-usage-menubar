@@ -58,15 +58,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // along the bottom of its weekly band. The collectors run every 60s, so a few minutes covers a pause.
     private var lastActive: [Provider: Date] = [:]
     private let activeWindow: TimeInterval = 5 * 60
-    private var shimmerTimer: Timer?
     private let shimmerPeriod: TimeInterval = 2.0   // one pass of the gap at 1x
-    private let shimmerFPS: Double = 60             // matches a 60 Hz display; more is never shown
-    // Faster usage growth sweeps faster. Each provider keeps its own clock, advanced by
-    // dt × speed every tick, so a change in speed never makes the sheen jump.
+    // Faster usage growth flows faster: the line's Core Animation clock runs at this rate.
     private var paceSamples: [Provider: [HistoryPoint]] = [:]   // recent readings, for the slope
     private var shimmerSpeedNow: [Provider: Double] = [:]
-    private var shimmerClock: [Provider: Double] = [:]
-    private var lastShimmerTick: TimeInterval?
+    private var lineViews: [Provider: InUseLineView] = [:]
     // The inline hourglass shares the line with text instead of owning the image slot, so it
     // is drawn smaller — two providers plus two icons is a lot of menu bar width.
     private let inlineHourglassScale: CGFloat = 0.78
@@ -257,7 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if animationsEnabled && currentRender().icon == .spinner { startSpinner() } else { stopSpinner() }
         if changed { pulse() }
-        updateShimmer()
+        updateStatusItem()   // picks up a new in-use state or line speed
         // Never fast-poll on untrusted data: those conditions would latch and hammer the
         // collectors.
         if needFastPoll { startResetPolling() } else { stopResetPolling() }
@@ -409,39 +405,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
 
-    /// Run the shimmer timer only while an active provider has a band on the bar.
-    private func updateShimmer() {
-        let want = animationsEnabled && currentRender().bands.contains { isActive($0.provider) }
-        if want && shimmerTimer == nil {
-            let t = Timer.scheduledTimer(withTimeInterval: 1.0 / shimmerFPS, repeats: true) { [weak self] _ in
-                guard let self = self else { return }
-                let now = Date().timeIntervalSinceReferenceDate
-                let dt = min(0.1, now - (self.lastShimmerTick ?? now))
-                self.lastShimmerTick = now
-                for p in [Provider.claude, .codex] {
-                    self.shimmerClock[p, default: 0] += dt * (self.shimmerSpeedNow[p] ?? 1)
-                }
-                let r = self.currentRender()
-                if !self.animationsEnabled || !r.bands.contains(where: { self.isActive($0.provider) }) {
-                    self.shimmerTimer?.invalidate(); self.shimmerTimer = nil; self.lastShimmerTick = nil
-                }
-                self.setSegments(r.segments, bands: r.bands)
-            }
-            t.tolerance = 0
-            RunLoop.main.add(t, forMode: .common)
-            shimmerTimer = t
-        } else if !want, let t = shimmerTimer {
-            t.invalidate(); shimmerTimer = nil; lastShimmerTick = nil
-            updateStatusItem()
+    /// Place an animated in-use line under each band whose provider is in use, and remove
+    /// the rest. `placed` holds each band's provider, its x offset within the title, its width
+    /// and its attachment's baseline offset; the title is centred in the button's title rect,
+    /// and the line strip is the bottom `bandLineStrip` of the band image.
+    private func layoutInUseLines(_ placed: [(Provider, CGFloat, CGFloat, CGFloat)],
+                                  title: NSAttributedString, font: NSFont) {
+        guard let button = statusItem.button, let cell = button.cell else { return }
+        var want: [Provider: (CGFloat, CGFloat, CGFloat)] = [:]
+        for (p, x, w, y) in placed where animationsEnabled && isActive(p) { want[p] = (x, w, y) }
+        for (p, v) in lineViews where want[p] == nil { v.removeFromSuperview(); lineViews[p] = nil }
+        guard !want.isEmpty else { return }
+        button.wantsLayer = true
+        button.layoutSubtreeIfNeeded()
+        let tr = cell.titleRect(forBounds: button.bounds)
+        let x0 = tr.minX + (tr.width - title.size().width) / 2
+        // The line's ascent is the font's or the tallest attachment's, whichever reaches higher;
+        // the baseline sits that far below the top of the title line, which is centred in the
+        // button (flipped). The title rect's own minY is not usable for this: in the menu bar
+        // it comes back offset by the status bar window's extra height.
+        var ascent = font.ascender
+        title.enumerateAttribute(.attachment, in: NSRange(location: 0, length: title.length)) { v, _, _ in
+            if let a = v as? NSTextAttachment { ascent = max(ascent, a.bounds.maxY) }
         }
-    }
-
-    /// Position (0...1) of the gap running through the "in use" line. It loops without a
-    /// rest; the clock runs `speed`× faster as usage climbs faster.
-    private func shimmerPhase(_ p: Provider) -> CGFloat? {
-        guard shimmerTimer != nil else { return nil }
-        let t = (shimmerClock[p] ?? 0).truncatingRemainder(dividingBy: shimmerPeriod)
-        return CGFloat(t / shimmerPeriod)
+        let lineTop = (button.bounds.height - tr.height) / 2 - 0.5
+        let baseline = (lineTop + ascent).rounded()
+        for (p, (x, w, attachY)) in want {
+            let v: InUseLineView
+            if let existing = lineViews[p] { v = existing } else {
+                v = InUseLineView(period: shimmerPeriod)
+                button.addSubview(v)
+                lineViews[p] = v
+            }
+            v.frame = NSRect(x: x0 + x, y: baseline - attachY - bandLineStrip, width: w, height: bandLineStrip)
+            v.configure(color: p == .claude ? AppDelegate.claudeLine : AppDelegate.codexLine)
+            v.setSpeed(shimmerSpeedNow[p] ?? 1)
+        }
     }
 
     // Spinner: smoothly rotate the hourglass icon while resetting (fixed-size square canvas,
@@ -587,6 +586,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let button = statusItem.button else { return }
         let font = NSFont.menuBarFont(ofSize: 0)
         let result = NSMutableAttributedString()
+        var placed: [(Provider, CGFloat, CGFloat, CGFloat)] = []
         var i = 0
         while i < segments.count {
             // A provider's run with a weekly band is drawn as one image: the bar with its
@@ -595,7 +595,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let run = segments[band.range]
                 let normal = NSMutableAttributedString(), inverted = NSMutableAttributedString()
                 for seg in run {
-                    normal.append(styledRun(seg, font: font, override: nil, defaultInk: .labelColor))
+                    // Over the track the C / X tag is drawn in the band's own fill colour, so it
+                    // reads as part of the band; once the fill reaches it, it turns white.
+                    normal.append(seg.brand.map {
+                        styledRun(seg, font: font, override: bandFillColor($0))
+                    } ?? styledRun(seg, font: font, override: nil, defaultInk: .labelColor))
                     // The fill is deep and nearly opaque, so every run over it is drawn white.
                     inverted.append(styledRun(seg, font: font, override: AppDelegate.bandInverseInk))
                 }
@@ -603,13 +607,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                             fill: bandFillColor(band.provider),
                                             inverseInk: AppDelegate.bandInverseInk,
                                             fraction: band.fraction,
-                                            shimmer: isActive(band.provider) ? shimmerPhase(band.provider) : nil,
-                                            shimmerColor: band.provider == .claude ? AppDelegate.claudeLine : AppDelegate.codexLine,
                                             elapsed: band.elapsed)
                 let att = NSTextAttachment()
                 att.image = drawn.image
                 att.bounds = NSRect(x: 0, y: drawn.baselineOffset,
                                     width: drawn.image.size.width, height: drawn.image.size.height)
+                placed.append((band.provider, result.size().width, drawn.image.size.width, drawn.baselineOffset))
                 result.append(NSAttributedString(attachment: att))
                 i = band.range.upperBound
                 continue
@@ -618,6 +621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             i += 1
         }
         button.attributedTitle = result
+        layoutInUseLines(placed, title: result, font: font)
     }
 
     /// One segment as attributed text. A segment carrying an hourglass is drawn as an inline

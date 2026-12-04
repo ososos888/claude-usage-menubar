@@ -6,6 +6,27 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.9.2] - 2026-12-04
+
+### Changed
+- **The in-use line is animated by Core Animation.** It used to be redrawn with the whole
+  status item title 60 times a second, which cost a quarter of a CPU core while it played and
+  stuttered when the Mac was busy. It is now its own layer under the band, animated in the
+  render server: the app sits under 1% CPU while it flows. Speed changes keep the gap's phase.
+- The `C` / `X` tag over an unfilled part of the band is drawn in the band's own colour (it
+  turns white once the fill reaches it), instead of the lighter brand ink that disappeared on
+  a menu bar tinted by a blue wallpaper.
+
+### Fixed
+- **The trend chart after a 5-hour reset.** Right after a reset `/usage` reports "0% used" with
+  no reset time for a while; those readings were recorded into the window that had just
+  ended and held at its peak, so the new session's line opened at the old high-water mark,
+  pinned to the right edge of a chart for a window already over. A window whose reset time
+  has passed is now closed, and a stale reading that still carries that time adds nothing.
+- Codex's idle stretch before a window starts (its reset time slides with the clock until
+  first use) no longer stays in the new window's history as a run of zeros piled at the left
+  edge of the chart.
+
 ## [1.9.1] - 2026-12-04
 
 ### Changed
@@ -412,7 +433,8 @@ All notable changes to this project are documented here. This project adheres to
 - Color thresholds in the menu bar (80%+ red, 60%+ orange).
 - Optional SwiftBar plugin (`swiftbar/claude_usage.1m.sh`) for users who prefer SwiftBar.
 
-[Unreleased]: https://github.com/ososos888/claude-usage-menubar/compare/v1.9.1...HEAD
+[Unreleased]: https://github.com/ososos888/claude-usage-menubar/compare/v1.9.2...HEAD
+[1.9.2]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.9.2
 [1.9.1]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.9.1
 [1.9.0]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.9.0
 [1.8.1]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.8.1

@@ -5,15 +5,16 @@ import Cocoa
 /// The bar is split into `cells` equal parts (one per day of the weekly window) and filled to
 /// `fraction`. Text over the filled part is drawn with `inverted` (the caller inverts what
 /// would vanish on the fill, such as a tag in the bar's own colour); text over the unfilled
-/// track is drawn with `normal`. When `shimmer` is set (0...1, the gap position) a thin
-/// bright line in `shimmerColor` runs along the bottom edge with a soft gap travelling through it, to show the
-/// provider is being used right now.
+/// track is drawn with `normal`. A strip `bandLineStrip` tall is left empty under the bar for
+/// the "in use" line, which `InUseLineView` draws and animates on top of the image.
 ///
 /// Returns the image and the y offset its text attachment needs so the text inside sits on
 /// the same baseline as the plain text around it.
+/// Height of the empty strip under the bar that the "in use" line occupies.
+let bandLineStrip: CGFloat = 3
+
 func weeklyBandImage(normal: NSAttributedString, inverted: NSAttributedString, font: NSFont,
                      fill: NSColor, inverseInk: NSColor, fraction: Double, cells: Int = 7,
-                     shimmer: CGFloat? = nil, shimmerColor: NSColor? = nil,
                      elapsed: Double? = nil) -> (image: NSImage, baselineOffset: CGFloat) {
     let textSize = normal.size()
     let padX: CGFloat = 4
@@ -23,7 +24,7 @@ func weeklyBandImage(normal: NSAttributedString, inverted: NSAttributedString, f
     // reserved, so bands line up and the layout never shifts when either appears.
     let barHeight = ceil(font.capHeight) + 3
     let markerStrip: CGFloat = 3.5
-    let lineStrip: CGFloat = 3
+    let lineStrip = bandLineStrip
     let size = NSSize(width: ceil(textSize.width) + padX * 2, height: lineStrip + barHeight + markerStrip)
     // Centre the bar on the cap height, like a character; the text baseline inside the image
     // is then the line's baseline.
@@ -59,29 +60,6 @@ func weeklyBandImage(normal: NSAttributedString, inverted: NSAttributedString, f
             line.fill(using: .sourceOver)
         }
         NSGraphicsContext.restoreGraphicsState()
-
-        // "In use": a thin neon line just under the bar, on the menu bar background, with a
-        // soft gap running through it left to right without pause. `shimmer` is the gap's
-        // position (0...1).
-        if let t = shimmer {
-            let tint = shimmerColor ?? fill.blended(withFraction: 0.55, of: .white) ?? .white
-            let gap = max(28, rect.width * 0.32)
-            let cx = -gap / 2 + (rect.width + gap) * t
-            func streak(y: CGFloat, height: CGFloat, alpha: CGFloat, color: NSColor? = nil) {
-                let c = (color ?? tint).withAlphaComponent(alpha)
-                c.setFill()
-                NSRect(x: 0, y: y, width: max(0, cx - gap / 2), height: height).fill()
-                NSRect(x: cx + gap / 2, y: y, width: max(0, rect.width - cx - gap / 2), height: height).fill()
-                NSGradient(colorsAndLocations: (c, 0.0), (c.withAlphaComponent(alpha * 0.35), 0.3),
-                           (c.withAlphaComponent(0), 0.5), (c.withAlphaComponent(alpha * 0.35), 0.7), (c, 1.0))?
-                    .draw(in: NSRect(x: cx - gap / 2, y: y, width: gap, height: height), angle: 0)
-            }
-            // The line, a near-white core along its middle, and a faint glow up to the bar.
-            let core = tint.blended(withFraction: 0.4, of: .white) ?? .white
-            streak(y: 2, height: lineStrip - 2, alpha: 0.4)   // glow between line and bar
-            streak(y: 0, height: 2, alpha: 1)
-            streak(y: 0.5, height: 1, alpha: 1, color: core)
-        }
 
         // Time marker: a small ▼ just above the bar, on the menu bar background, at how far
         // through the week now is; fill past it means usage is ahead of an even pace. Drawn in
