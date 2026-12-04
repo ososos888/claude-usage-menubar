@@ -7,15 +7,13 @@
     <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
       <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#000" flood-opacity="0.28"/>
     </filter>
-    <!-- in-use line: neon cyan with a soft gap travelling through it (frozen mid-pass) -->
-    <linearGradient id="neonX" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#1ADBFF"/>
-      <stop offset="0.40" stop-color="#1ADBFF"/>
-      <stop offset="0.50" stop-color="#1ADBFF" stop-opacity="0.35"/>
-      <stop offset="0.56" stop-color="#1ADBFF" stop-opacity="0"/>
-      <stop offset="0.62" stop-color="#1ADBFF" stop-opacity="0.35"/>
-      <stop offset="0.72" stop-color="#1ADBFF"/>
-      <stop offset="1" stop-color="#1ADBFF"/>
+    <!-- the gap in the in-use line: a mask that hides the line in its soft-edged middle -->
+    <linearGradient id="gapGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="0.3" stop-color="#595959"/>
+      <stop offset="0.5" stop-color="#000"/>
+      <stop offset="0.7" stop-color="#595959"/>
+      <stop offset="1" stop-color="#fff"/>
     </linearGradient>
   </defs>
 
@@ -27,42 +25,64 @@
   <rect x="0" y="16" width="900" height="14" fill="#ffffff" fill-opacity="0.82"/>
   <text x="888" y="20" font-size="12.5" fill="#1d1d1f" text-anchor="end">Fri 2:12 PM</text>
   <!-- C: weekly band, 25% of the week used -->
-  <clipPath id="clf"><rect x="338" y="0" width="32" height="30"/></clipPath>
-  <clipPath id="cle"><rect x="370" y="0" width="96" height="30"/></clipPath>
-  <clipPath id="clb"><rect x="338" y="8" width="128" height="15" rx="4"/></clipPath>
+  <clipPath id="clf"><rect x="372" y="0" width="22" height="30"/></clipPath>
+  <clipPath id="cle"><rect x="394" y="0" width="68" height="30"/></clipPath>
+  <clipPath id="clb"><rect x="372" y="8" width="90" height="15" rx="4"/></clipPath>
   <g clip-path="url(#clb)">
-    <rect x="338" y="8" width="128" height="15" fill="#000" fill-opacity="0.12"/>
-    <rect x="338" y="8" width="32" height="15" fill="#D9661A" fill-opacity="0.92"/>
-    <line x1="355.5" y1="8" x2="355.5" y2="23" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1"/>
-    <line x1="374.5" y1="8" x2="374.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
-    <line x1="392.5" y1="8" x2="392.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
+    <rect x="372" y="8" width="90" height="15" fill="#000" fill-opacity="0.12"/>
+    <rect x="372" y="8" width="22" height="15" fill="#D9661A" fill-opacity="0.92"/>
+    <line x1="384.5" y1="8" x2="384.5" y2="23" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1"/>
+    <line x1="397.5" y1="8" x2="397.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
     <line x1="410.5" y1="8" x2="410.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
-    <line x1="428.5" y1="8" x2="428.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
-    <line x1="447.5" y1="8" x2="447.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
+    <line x1="422.5" y1="8" x2="422.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
+    <line x1="435.5" y1="8" x2="435.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
+    <line x1="448.5" y1="8" x2="448.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
   </g>
-  <text x="343" y="20" font-size="12" clip-path="url(#clf)"><tspan fill="#fff" font-weight="600">C</tspan> <tspan fill="#fff">14%</tspan><tspan fill="#fff"> ⏳3:58</tspan></text>
-  <text x="343" y="20" font-size="12" clip-path="url(#cle)"><tspan fill="#C76129" font-weight="600">C</tspan> <tspan fill="#1d1d1f">14%</tspan><tspan fill="#1d1d1f"> ⏳3:58</tspan></text>
-  <path d="M378.2,2.5 L386.2,2.5 L382.2,7 Z" fill="#1d1d1f"/>  <!-- now, within the week -->
-  <text x="472" y="20" font-size="12.5" fill="#86868b">·</text>
+  <text x="377" y="20" font-size="12" clip-path="url(#clf)"><tspan fill="#fff" font-weight="600">C</tspan> <tspan fill="#fff">14%</tspan><tspan fill="#fff"> ⏳3:58</tspan></text>
+  <text x="377" y="20" font-size="12" clip-path="url(#cle)"><tspan fill="#C76129" font-weight="600">C</tspan> <tspan fill="#1d1d1f">14%</tspan><tspan fill="#1d1d1f"> ⏳3:58</tspan></text>
+  <path d="M399.1,2.5 L407.1,2.5 L403.1,7 Z" fill="#1d1d1f"/>  <!-- now, within the week -->
+  <!-- in use: a neon line with a soft gap flowing left to right, 3.2s per pass -->
+  <mask id="clm" maskUnits="userSpaceOnUse" x="372" y="22" width="90" height="6">
+    <rect x="372" y="22" width="90" height="6" fill="#fff"/>
+    <rect x="343" y="22" width="29" height="6" fill="url(#gapGrad)">
+      <animate attributeName="x" from="343" to="462" dur="3.2s" repeatCount="indefinite"/>
+    </rect>
+  </mask>
+  <g mask="url(#clm)">
+    <rect x="372" y="23.2" width="90" height="1.6" fill="#FF941A" opacity="0.45"/>
+    <rect x="372" y="24.6" width="90" height="2.2" fill="#FF941A"/>
+    <rect x="372" y="25.2" width="90" height="1" fill="#ffffff" opacity="0.55"/>
+  </g>
+  <text x="467" y="20" font-size="12.5" fill="#86868b">·</text>
   <!-- X: weekly band, 33% of the week used -->
-  <clipPath id="cxf"><rect x="482" y="0" width="42" height="30"/></clipPath>
-  <clipPath id="cxe"><rect x="524" y="0" width="86" height="30"/></clipPath>
-  <clipPath id="cxb"><rect x="482" y="8" width="128" height="15" rx="4"/></clipPath>
+  <clipPath id="cxf"><rect x="477" y="0" width="30" height="30"/></clipPath>
+  <clipPath id="cxe"><rect x="507" y="0" width="60" height="30"/></clipPath>
+  <clipPath id="cxb"><rect x="477" y="8" width="90" height="15" rx="4"/></clipPath>
   <g clip-path="url(#cxb)">
-    <rect x="482" y="8" width="128" height="15" fill="#000" fill-opacity="0.12"/>
-    <rect x="482" y="8" width="42" height="15" fill="#1557E0" fill-opacity="0.92"/>
-    <line x1="499.5" y1="8" x2="499.5" y2="23" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1"/>
-    <line x1="518.5" y1="8" x2="518.5" y2="23" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1"/>
-    <line x1="536.5" y1="8" x2="536.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
-    <line x1="554.5" y1="8" x2="554.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
-    <line x1="572.5" y1="8" x2="572.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
-    <line x1="591.5" y1="8" x2="591.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
+    <rect x="477" y="8" width="90" height="15" fill="#000" fill-opacity="0.12"/>
+    <rect x="477" y="8" width="30" height="15" fill="#1557E0" fill-opacity="0.92"/>
+    <line x1="489.5" y1="8" x2="489.5" y2="23" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1"/>
+    <line x1="502.5" y1="8" x2="502.5" y2="23" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1"/>
+    <line x1="515.5" y1="8" x2="515.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
+    <line x1="527.5" y1="8" x2="527.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
+    <line x1="540.5" y1="8" x2="540.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
+    <line x1="553.5" y1="8" x2="553.5" y2="23" stroke="#000" stroke-opacity="0.18" stroke-width="1"/>
   </g>
-  <text x="487" y="20" font-size="12" clip-path="url(#cxf)"><tspan fill="#fff" font-weight="600">X</tspan> <tspan fill="#fff">83%</tspan><tspan fill="#fff"> ⏳2:47</tspan></text>
-  <text x="487" y="20" font-size="12" clip-path="url(#cxe)"><tspan fill="#2163EB" font-weight="600">X</tspan> <tspan fill="#d70015">83%</tspan><tspan fill="#1d1d1f"> ⏳2:47</tspan></text>
-  <path d="M501.6,2.5 L509.6,2.5 L505.6,7 Z" fill="#1d1d1f"/>  <!-- now, within the week -->
-  <rect x="482" y="23.2" width="128" height="1.6" fill="url(#neonX)" opacity="0.45"/>
-  <rect x="482" y="24.6" width="128" height="2.2" fill="url(#neonX)"/>  <!-- in use -->
+  <text x="482" y="20" font-size="12" clip-path="url(#cxf)"><tspan fill="#fff" font-weight="600">X</tspan> <tspan fill="#fff">83%</tspan><tspan fill="#fff"> ⏳2:47</tspan></text>
+  <text x="482" y="20" font-size="12" clip-path="url(#cxe)"><tspan fill="#2163EB" font-weight="600">X</tspan> <tspan fill="#d70015">83%</tspan><tspan fill="#1d1d1f"> ⏳2:47</tspan></text>
+  <path d="M489.6,2.5 L497.6,2.5 L493.6,7 Z" fill="#1d1d1f"/>  <!-- now, within the week -->
+  <!-- in use: a neon line with a soft gap flowing left to right, 0.9s per pass -->
+  <mask id="cxm" maskUnits="userSpaceOnUse" x="477" y="22" width="90" height="6">
+    <rect x="477" y="22" width="90" height="6" fill="#fff"/>
+    <rect x="448" y="22" width="29" height="6" fill="url(#gapGrad)">
+      <animate attributeName="x" from="448" to="567" dur="0.9s" repeatCount="indefinite"/>
+    </rect>
+  </mask>
+  <g mask="url(#cxm)">
+    <rect x="477" y="23.2" width="90" height="1.6" fill="#1ADBFF" opacity="0.45"/>
+    <rect x="477" y="24.6" width="90" height="2.2" fill="#1ADBFF"/>
+    <rect x="477" y="25.2" width="90" height="1" fill="#ffffff" opacity="0.55"/>
+  </g>
 
   <!-- dropdown: one panel per provider, side by side -->
   <g filter="url(#shadow)">
@@ -237,7 +257,7 @@
   <text x="366" y="582" font-size="12.5" fill="#1d1d1f">Start at login</text>
   <line x1="340" y1="594" x2="866" y2="594" stroke="#e5e5e7"/>
   <text x="350" y="614" font-size="12.5" fill="#1d1d1f">Check for Updates…</text>
-  <text x="350" y="636" font-size="12.5" fill="#1d1d1f">About (v1.9.0)</text>
+  <text x="350" y="636" font-size="12.5" fill="#1d1d1f">About (v1.9.1)</text>
   <text x="350" y="658" font-size="12.5" fill="#1d1d1f">Quit</text>
   <text x="862" y="658" font-size="12" fill="#86868b" text-anchor="end">⌘Q</text>
   <text x="304" y="70" font-size="11" fill="#fff" text-anchor="end" opacity="0.6" letter-spacing="0.5">ON THE MENU BAR</text>
@@ -247,6 +267,7 @@
   <text x="304" y="155" font-size="11" fill="#fff" text-anchor="end" opacity="0.75">how far through the week</text>
   <text x="304" y="184" font-size="12" fill="#fff" text-anchor="end" font-weight="600" opacity="0.95">Neon line = in use</text>
   <text x="304" y="199" font-size="11" fill="#fff" text-anchor="end" opacity="0.75">flows faster as usage climbs faster</text>
+  <text x="304" y="214" font-size="10" fill="#fff" text-anchor="end" opacity="0.6">(Codex here climbs ~4× faster than Claude)</text>
   <text x="304" y="240" font-size="11" fill="#fff" text-anchor="end" opacity="0.6" letter-spacing="0.5">IN THE DROPDOWN</text>
   <text x="304" y="266" font-size="12" fill="#fff" text-anchor="end" font-weight="600" opacity="0.95">Trend chart</text>
   <text x="304" y="281" font-size="11" fill="#fff" text-anchor="end" opacity="0.75">usage over the window vs. even pace</text>

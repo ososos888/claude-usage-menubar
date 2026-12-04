@@ -6,9 +6,14 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-04
+
 ### Changed
 - The launchd agent plists moved from the repository root to `launchd/`. Installed agents
   are unaffected; `install.sh` and `update.command` read them from the new place.
+- The README preview animates the in-use line (an SVG animation, so it plays on GitHub), with
+  Codex's flowing faster than Claude's to show the speed following the usage slope. The
+  weekly bands in it are as wide as the real ones.
 
 ## [1.9.0] - 2026-12-04
 
@@ -407,7 +412,8 @@ All notable changes to this project are documented here. This project adheres to
 - Color thresholds in the menu bar (80%+ red, 60%+ orange).
 - Optional SwiftBar plugin (`swiftbar/claude_usage.1m.sh`) for users who prefer SwiftBar.
 
-[Unreleased]: https://github.com/ososos888/claude-usage-menubar/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/ososos888/claude-usage-menubar/compare/v1.9.1...HEAD
+[1.9.1]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.9.1
 [1.9.0]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.9.0
 [1.8.1]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.8.1
 [1.8.0]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.8.0

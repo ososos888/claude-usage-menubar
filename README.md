@@ -5,7 +5,7 @@
 A tiny native macOS menu bar app that always shows your Claude subscription (Pro/Max/Team) usage — and your OpenAI Codex usage next to it when you're signed in to both. No more opening Settings → Usage every time — see your session/weekly usage and the time left until reset at a glance.
 
 <p align="center">
-  <img src="docs/preview.svg" width="620" alt="Menu bar showing 'C 14% ⏳3:58 · X 83% ⏳2:47', each on a weekly-usage band with a small ▼ marking the point in the week and a neon line under the provider in use, above an open dropdown with Claude and Codex side by side: a trend chart, pace bars and readings for each">
+  <img src="docs/preview.svg" width="620" alt="Menu bar showing 'C 14% ⏳3:58 · X 83% ⏳2:47', each on a weekly-usage band with a small ▼ marking the point in the week and an animated neon line under each provider in use (Codex's flowing faster), above an open dropdown with Claude and Codex side by side: a trend chart, pace bars and readings for each">
 </p>
 
 ```
@@ -37,7 +37,7 @@ Open usage page
 ✓ Start at login
 ─────────────
 Check for Updates…
-About (v1.9.0)
+About (v1.9.1)
 Quit
 ```
 
@@ -72,7 +72,7 @@ Open usage page        ▸
 ✓ Start at login
 ─────────────
 Check for Updates…
-About (v1.9.0)
+About (v1.9.1)
 Quit
 ```
 
@@ -211,7 +211,7 @@ rm -rf ~/Applications/ClaudeUsageBar.app ~/.claude-usage
 
 ## Versioning
 
-This project follows [Semantic Versioning](https://semver.org/). See [CHANGELOG.md](CHANGELOG.md). Current version: **1.9.0**. Release notes for each version are on the [Releases](https://github.com/ososos888/claude-usage-menubar/releases) page.
+This project follows [Semantic Versioning](https://semver.org/). See [CHANGELOG.md](CHANGELOG.md). Current version: **1.9.1**. Release notes for each version are on the [Releases](https://github.com/ososos888/claude-usage-menubar/releases) page.
 
 ## License
 
