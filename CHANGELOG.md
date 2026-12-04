@@ -6,6 +6,10 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Changed
+- The README shows real screenshots (`docs/preview.png`, `docs/menubar.png`) instead of a
+  drawn preview and text mock-ups of the dropdown.
+
 ## [1.9.0] - 2026-12-04
 
 ### Added

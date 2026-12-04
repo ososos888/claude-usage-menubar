@@ -5,41 +5,14 @@
 A tiny native macOS menu bar app that always shows your Claude subscription (Pro/Max/Team) usage — and your OpenAI Codex usage next to it when you're signed in to both. No more opening Settings → Usage every time — see your session/weekly usage and the time left until reset at a glance.
 
 <p align="center">
-  <img src="docs/preview.svg" width="620" alt="Menu bar showing 'C 14% ⏳3:58 · X 83% ⏳2:47', each on a weekly-usage band with a small ▼ marking the point in the week and a neon line under the provider in use, above an open dropdown with Claude and Codex side by side: a trend chart, pace bars and readings for each">
+  <img src="docs/preview.png" width="560" alt="Menu bar showing 'C 9% ⏳1:26 · X 4% ⏳4:38', each on a weekly-usage band with a small ▼ marking the point in the week and a neon line under Claude, above the open dropdown with Claude and Codex side by side: a trend chart, pace bars and readings for each">
 </p>
 
 ```
 s14% · w25% · ⏳3:58
 ```
 
-`s` = session (5-hour rolling), `w` = weekly, `⏳` = time left until the session resets, as `h:mm`. Click it for the details dropdown:
-
-```
-CLAUDE
-Session      14%        0.7× pace · 3h 58m
-[██▏      |                              ]
-     1h      2h      3h      4h      5h
-at this pace: ~68% by reset
-Weekly       25%        0.7× pace · 4d 14h
-[████▌       |                           ]
-at this pace: ~72% by reset
-Fable         0%
-updated 14:12
-─────────────
-Refresh now
-Copy status
-Open usage page
-─────────────
-✓ Animations
-  Compact (session only)
-  Panel style           ▸
-  Usage alerts          ▸
-✓ Start at login
-─────────────
-Check for Updates…
-About (v1.9.0)
-Quit
-```
+`s` = session (5-hour rolling), `w` = weekly, `⏳` = time left until the session resets, as `h:mm`. Click it for the details dropdown: the screenshot above, as a single column when only Claude is signed in. Each window gets a trend chart and a pace bar (see below), then the remaining readings and the menu actions.
 
 Signed in to the [Codex CLI](https://developers.openai.com/codex/cli/) as well, both are shown — session usage and time left for each, tagged `C` for Claude and `X` for Codex:
 
@@ -47,38 +20,13 @@ Signed in to the [Codex CLI](https://developers.openai.com/codex/cli/) as well, 
 C 14% ⏳3:58 · X 83% ⏳2:47
 ```
 
-```
-CLAUDE                          │ CODEX
-[trend chart]                   │ [trend chart]
-Session  14%  0.7× pace · 3h58m │ Session  83%  1.9× pace · 2h47m
-[██▏   |                      ] │ [████████████|███▋            ]
-Weekly   25%  0.7× pace · 4d14h │ Weekly   33%  1.8× pace · 5d17h
-[████▌     |                  ] │ [██|██▌                       ]
-Fable     0%                    │ Plan   plus   2 resets available
-updated 14:12                   │ updated 14:12
-─────────────
-Enlarge graph
-─────────────
-Refresh now
-Copy status
-Open usage page        ▸
-─────────────
-✓ Animations
-  Compact (session only)
-  Menu bar              ▸
-  Panel style           ▸
-  Trend chart           ▸
-  Usage alerts          ▸
-✓ Start at login
-─────────────
-Check for Updates…
-About (v1.9.0)
-Quit
-```
-
 In the two-provider bar each provider's weekly usage is drawn rather than written: its figures sit on a **weekly band** filled to the weekly percentage — four percentages plus two clocks is more width than a menu bar should take. Nothing changes if you don't use Codex: no CLI, or signed out, and the widget stays exactly as it was.
 
 Three things on the bar, all drawn outside the figures so they never cover a number:
+
+<p align="center">
+  <img src="docs/menubar.png" width="366" alt="Close-up of the two-provider menu bar: Claude's orange band filled to 67% with a neon line underneath, Codex's blue band at 4%, a small ▼ above each">
+</p>
 
 - **Weekly band** — deep orange for Claude, deep blue for Codex, split into seven daily cells and filled to the weekly percentage. Figures over the fill turn white; the empty track is neutral grey, so the band stays visible over any wallpaper.
 - **▼ now** — a small marker above the band at how far through the weekly window you are. Fill past the marker means you're ahead of an even pace. A rolling limit with no reset boundary gets no marker.
