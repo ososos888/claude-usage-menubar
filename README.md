@@ -149,8 +149,8 @@ cd claude-usage-menubar
 |---|---|
 | `collect.sh` | Parses `/usage` output into `~/.claude-usage/usage.json` (including reset epochs). Keeps the last good values on failure and records *why* it failed (`logged_out`, `auth_expired`, `no_numbers`, …) |
 | `collect-codex.sh` | Same contract for Codex: asks the Codex app-server for `account/rateLimits/read` and writes `~/.claude-usage/codex-usage.json`. Uses the same key names, so one parser reads both providers |
-| `com.user.claude-usage.plist` | launchd agent. Runs `collect.sh` every minute; starts at login |
-| `com.user.codex-usage.plist` | launchd agent for `collect-codex.sh`. Installed always; exits immediately when Codex isn't there |
+| `launchd/com.user.claude-usage.plist` | launchd agent. Runs `collect.sh` every minute; starts at login |
+| `launchd/com.user.codex-usage.plist` | launchd agent for `collect-codex.sh`. Installed always; exits immediately when Codex isn't there |
 | `standalone/*.swift` | App source, split by concern: `UsageLogic.swift` (pure logic), `HourglassIcon.swift` (icon drawing), `WeeklyBandImage.swift` (weekly band, ▼ marker, in-use line), `SparkChartView.swift` (trend chart), `UsagePanelView.swift` (dropdown panels and pace bars), `AppDelegate.swift` (controller), `main.swift` (entry) |
 | `standalone/build.sh` | Compiles `standalone/*.swift` → `~/Applications/ClaudeUsageBar.app` → registers launchd auto-start |
 | `tests/run.sh` | Unit tests for the pure logic (plain `swiftc`, no XCTest/SPM) |
@@ -160,7 +160,7 @@ cd claude-usage-menubar
 
 ## Customizing
 
-- **Collection interval**: `StartInterval` (seconds) in `com.user.claude-usage.plist` and `com.user.codex-usage.plist`. Default 60.
+- **Collection interval**: `StartInterval` (seconds) in `launchd/com.user.claude-usage.plist` and `launchd/com.user.codex-usage.plist`. Default 60.
 - **Display refresh**: the `Timer` interval in `AppDelegate.swift` (default 30s).
 - **Color thresholds**: `level(forPct:)` and `timeLevel(_:)` in `UsageLogic.swift`. Each item is colored independently — session % and weekly % at 60%+ orange / 80%+ red; time-left at ≤60 min orange / ≤15 min red.
 - **Provider colors**: `claudeInk` / `codexInk` in `AppDelegate.swift`, each a light/dark pair. They drive both the menu bar tags and the chart lines, so changing one changes both. The weekly band fill is `claudeBandFill` / `codexBandFill`, and the in-use line `claudeLine` / `codexLine`.

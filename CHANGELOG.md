@@ -6,6 +6,10 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Changed
+- The launchd agent plists moved from the repository root to `launchd/`. Installed agents
+  are unaffected; `install.sh` and `update.command` read them from the new place.
+
 ## [1.9.0] - 2026-12-04
 
 ### Added
