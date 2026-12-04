@@ -65,6 +65,13 @@ fi
 # without Codex from starting a CLI process every single minute.
 [[ -s "$CODEX_HOME/auth.json" ]] || fail "logged_out"
 
+# Which account is signed in, as a short one-way fingerprint (the raw id never leaves
+# auth.json). The app uses it to tell an account switch from a stale old-window reading:
+# a new account's reset time can be hours *earlier* than the old one's, which the
+# oscillation guard would otherwise reject until the old window expires.
+ACCOUNT="$(jq -r '.tokens.account_id // empty' "$CODEX_HOME/auth.json" 2>/dev/null \
+  | { read -r a && [[ -n "$a" ]] && printf '%s' "$a" | shasum -a 256 | cut -c1-12; } 2>/dev/null)"
+
 # Ask the app-server for the snapshot. stdin is a FIFO so the requests can be written after
 # the process starts; stdout is polled so we return as soon as the answer lands instead of
 # sleeping a fixed amount.
@@ -129,6 +136,7 @@ jq -n \
   --argjson w_win   "${W_WIN:-null}" \
   --arg     plan    "${PLAN:-}" \
   --argjson credits "${CREDITS:-null}" \
+  --arg     account "${ACCOUNT:-}" \
   --arg     ts      "$(date -u +%FT%TZ)" \
   '{
      session_pct:            $s_pct,
@@ -139,6 +147,7 @@ jq -n \
      weekly_window_mins:     $w_win,
      plan:                   ($plan | select(. != "")),
      reset_credits:          $credits,
+     account:                ($account | select(. != "")),
      error:                  null,
      collected_at:           $ts,
      checked_at:             $ts

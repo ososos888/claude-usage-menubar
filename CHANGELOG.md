@@ -4,6 +4,68 @@ All notable changes to this project are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/) and the format of
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- **A small ▼ above the weekly band marks how far through the week now is.** Fill past the
+  marker means usage is ahead of an even pace. It is drawn on the menu bar background in menu
+  bar ink, clear of the figures, and is omitted on a rolling limit, which has no reset to count
+  towards. The band is slimmer (cap height + 3 pt) to make room above and below it.
+
+### Changed
+- **Weekly bands use deeper orange and blue**, drawn nearly opaque, with every figure over the
+  fill in white.
+- **"In use" is a thin flowing line instead of a sheen.** A neon line in the provider's
+  colour (orange / cyan) (2 pt, with a near-white core and a glow above) runs just under the band,
+  on the menu bar background, with a soft gap travelling through
+  it left to right without pause (2 s per pass at 1x), clear of the figures.
+- **Its speed follows the usage slope.** Over the last 10 minutes, usage growth is measured
+  relative to the window (1.0 = the rate that uses the window up over its length, 20%/h on a
+  5-hour session), and the speed follows it both ways: 0.5x + pace, from 0.5x for a flat
+  reading (4 s per pass) up to 3x at pace 2.5 (50%/h on a 5-hour session).
+- The weekly band's track and day dividers are drawn in neutral menu bar ink rather than the
+  brand colour, so the bar stays visible over a wallpaper of the same hue.
+- The animation timer runs with zero tolerance.
+- A restart restores the "in use" state from the saved session trend (a rise in the last
+  5 minutes) instead of waiting for the next rise.
+
+### Fixed
+- **A rolling weekly limit put the whole trend line on the y-axis.** Codex reports `resetsAt`
+  as the moment the oldest counted usage ages out, so a weekly limit with little usage answers
+  "now + 7 days" and slides forward every collection. The chart anchored its x-axis to that,
+  which put the window start at *now* and left every sample already recorded behind the left
+  edge — 28 hours of readings rendered as a single dot at the origin. When the reset sits a
+  full window away there is no boundary to anchor to, so the domain is pinned to the present
+  and the axis counts down (`7d … 1d … now`). A real boundary is unaffected: Claude's session
+  still reads `0h…5h` from its reset.
+- **A weekly window no longer freezes at a high-water mark.** Usage samples were held at the
+  running peak, on the assumption that a dip inside a window is roll-off noise. That holds for
+  a 5-hour session; over a weekly limit usage genuinely ages out, so a real drop was never
+  drawn. The hold now applies only to windows of 12 hours or less.
+- The even-pace diagonal is hidden on a rolling limit: it reads "0% at the start → 100% at the
+  reset", and there is no reset to climb towards — steady use there is a flat line.
+- Overlaying two providers also requires that both count from the same place (a reset boundary,
+  or the present), not just that their windows are the same length.
+- **A Codex plan that meters only a weekly window is now read correctly.** The collector
+  always mapped the API's `primary` window to "session" and `secondary` to "weekly", which
+  held only for plans metering both. On a plan whose one window is weekly (`prolite`, where
+  `secondary` is `null`) that produced a 7-day window labeled `Session`, a `Weekly ?%` row for
+  a window nobody measures, and a chart axis of 169 hourly gridlines. Window names now follow
+  the measured length, an unmetered window gets no row, and the single-provider bar tags a
+  weekly-only plan `w` rather than `s`.
+- **The trend chart x-axis follows the window**: hourly ticks for a 5-hour window (`0h…5h`),
+  6- or 12-hourly for a day or two, daily for a week (`0d…7d`) — instead of one tick per hour
+  whatever the span.
+- **A long window is now sampled end to end.** History was recorded at most once every 50 s
+  and capped at 600 points, so a 7-day window filled the cap in eight hours and the chart
+  showed only its tail. The interval is now derived from the window length (~17 min for a
+  week), with the cap left as the safety net it was meant to be.
+
+### Changed
+- Overlaying two providers falls back to a chart each when their windows differ in length.
+  One shared x-axis cannot be true for both, and a 5-hour line drawn across a weekly domain
+  collapses into the first few percent of the plot.
+
 ## [1.8.1] - 2026-09-16
 
 ### Fixed

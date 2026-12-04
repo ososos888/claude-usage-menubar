@@ -143,6 +143,15 @@ check(shouldAdopt(newEpoch: 200_000, lastEpoch: 100_000) == true, "adopt: later 
 check(shouldAdopt(newEpoch: 100_000, lastEpoch: 100_000 + 5 * 3600) == false, "adopt: >2h earlier (old-window flip) → false")
 check(shouldAdopt(newEpoch: 100_000 - 600, lastEpoch: 100_000) == true, "adopt: minutes earlier (drift) → true")
 check(shouldAdopt(newEpoch: 100_000, lastEpoch: 100_000) == true, "adopt: equal → true")
+check(shouldAdopt(newEpoch: 100_000, lastEpoch: 100_000 + 19 * 3600, newAccount: "b", lastAccount: "a") == true,
+      "adopt: account switch with an earlier window → true")
+check(shouldAdopt(newEpoch: 100_000, lastEpoch: 100_000 + 5 * 3600, newAccount: "a", lastAccount: "a") == false,
+      "adopt: same account, >2h earlier → still false")
+check(shouldAdopt(newEpoch: 100_000, lastEpoch: 100_000 + 5 * 3600, newAccount: "a", lastAccount: nil) == false,
+      "adopt: missing old fingerprint is not a switch")
+check(isAccountSwitch(newAccount: nil, lastAccount: "a") == false, "accountSwitch: missing new → false")
+check(isAccountSwitch(newAccount: "b", lastAccount: "a") == true, "accountSwitch: differ → true")
+check(Usage.parse(#"{"account":"abc123"}"#.data(using: .utf8)!)?.account == "abc123", "parse: account fingerprint")
 
 // MARK: updatedHistory (session trend recording)
 let b = 1_000_000.0
@@ -268,6 +277,27 @@ check(menuBarRender(claude: claudeU(epoch: now.timeIntervalSince1970 - 10), code
                     compact: false, animations: true, now: now).icon == .spinner,
       "bar: mid-reset asks for the spinner")
 
+// MARK: weekly bands — a progress bar behind each provider's figures
+do {
+    let single = menuBarRender(claude: claudeU(epoch: in4h), codex: nil, mode: .both, compact: false,
+                               animations: false, now: now)
+    check(single.bands == [WeeklyBand(provider: .claude, fraction: 0.25, range: 0..<single.segments.count)],
+          "band: single provider → one Claude band behind the whole bar, filled to weekly %")
+    check(menuBarRender(claude: claudeU(weekly: nil, epoch: in4h), codex: nil, mode: .both, compact: false,
+                        animations: false, now: now).bands.isEmpty, "band: no weekly window → no band")
+    check(menuBarRender(claude: claudeU(error: "logged_out"), codex: nil, mode: .both, compact: false,
+                        animations: false, now: now).bands.isEmpty, "band: signed out → no band")
+    check(menuBarRender(claude: claudeU(collectedAt: oldISO), codex: nil, mode: .both, compact: false,
+                        animations: false, now: now).bands.isEmpty, "band: stale data → no band")
+    let cx2 = codex(83, collectedAt: live, checkedAt: live, epoch: now.timeIntervalSince1970 + 2 * H)
+    let dual = menuBarRender(claude: claudeU(epoch: in4h), codex: cx2, mode: .both, compact: false,
+                             animations: true, now: now)
+    check(dual.bands.map { $0.provider } == [.claude, .codex], "band: two providers → one band each")
+    check(dual.bands.map { barText(BarRender(segments: Array(dual.segments[$0.range]), icon: .none)) }
+            == ["C 14% ⏳4:00", "X 83% ⏳2:00"], "band: each band covers its provider's run, not the separator")
+    check(weeklyBandFraction(claudeU(weekly: 140), now: now) == 1, "band: fraction is clamped to 1")
+}
+
 // MARK: menuBarRender — two providers
 let cx = codex(83, collectedAt: live, checkedAt: live, epoch: now.timeIntervalSince1970 + 2 * H)
 check(bar(claudeU(epoch: in4h), cx) == "C 14% ⏳4:00 · X 83% ⏳2:00", "bar: both providers")
@@ -305,6 +335,18 @@ check(bar(claudeU(epoch: in4h), cx, mode: .claudeOnly) == "s14% · w25% · ⏳4:
       "bar: claude only ignores an available Codex")
 check(bar(claudeU(epoch: in4h), cx, mode: .codexOnly) == "s83% · w33% · ⏳2:00",
       "bar: codex only shows Codex in the single-provider format")
+// A plan that meters one weekly window has no session figure and no second window: the bar
+// says `w`, and grows no "w?%" for a window nobody measures.
+var weeklyBar = Usage()
+weeklyBar.sessionPct = 4
+weeklyBar.sessionWindowMins = 10080
+weeklyBar.plan = "prolite"
+weeklyBar.sessionEpoch = now.timeIntervalSince1970 + 5 * D
+weeklyBar.collectedAt = live; weeklyBar.checkedAt = live
+check(bar(claudeU(epoch: in4h), weeklyBar, mode: .codexOnly) == "w4% · ⏳5d0h",
+      "bar: a weekly-only plan is tagged w and shows one figure")
+check(bar(claudeU(epoch: in4h), weeklyBar) == "C 14% ⏳4:00 · X 4% ⏳5d0h",
+      "bar: a weekly-only provider sits beside Claude unchanged")
 check(bar(claudeU(epoch: in4h), codex(error: "logged_out"), mode: .codexOnly) == "s14% · w25% · ⏳4:00",
       "bar: codex only with no Codex falls back to Claude, never blank")
 check(bar(claudeU(error: "logged_out"), cx) == "C ⚠ · X 83% ⏳2:00",
@@ -333,6 +375,130 @@ var noCredit = cx; noCredit.resetCredits = 0
 check(detailLines(.codex, noCredit, now: now)[2] == "Plan: plus", "detail: no credits → plan only")
 check(detailLines(.claude, claudeU(error: "logged_out"), now: now)
         == ["Signed out — usage tracking is paused"], "detail: signed out says so")
+
+// MARK: detailRows — the aligned form the side-by-side dropdown panels lay out
+let cRows = detailRows(.claude, withModel, now: now)
+check(cRows.map { $0.label } == ["Session", "Weekly", "Fable"], "rows: Claude labels")
+check(cRows[0] == DetailRow(label: "Session", value: "14%", trailing: "4h 0m left"), "rows: session splits into columns")
+check(cRows[2] == DetailRow(label: "Fable", value: "0%", trailing: ""), "rows: per-model row has no reset time")
+let xRows = detailRows(.codex, cx, now: now)
+check(xRows.map { $0.label } == ["Session", "Weekly", "Plan"], "rows: Codex labels")
+check(xRows[2] == DetailRow(label: "Plan", value: "plus", trailing: "2 resets available"), "rows: plan and credits")
+var oneCr = cx; oneCr.resetCredits = 1
+check(detailRows(.codex, oneCr, now: now)[2].trailing == "1 reset available", "rows: singular credit")
+var noCr = cx; noCr.resetCredits = 0
+check(detailRows(.codex, noCr, now: now)[2].trailing == "", "rows: no credits → no trailing")
+let outRows = detailRows(.claude, claudeU(error: "logged_out"), now: now)
+check(outRows.count == 2 && outRows[0].trailing == "last measured",
+      "rows: signed out reports the figures as history, not as current")
+// Every provider uses the same labels and column count, which is what lets the two panels
+// line up row for row.
+check(cRows.count >= 2 && xRows.count >= 2 && cRows[0].label == xRows[0].label,
+      "rows: providers share the leading labels so columns align")
+
+// MARK: window naming — a plan may meter 5 hours, a week, or only one of the two
+check(windowLabel(minutes: nil) == "Session", "window: unreported length (Claude) → Session")
+check(windowLabel(minutes: 300) == "Session", "window: 5h → Session")
+check(windowLabel(minutes: 10080) == "Weekly", "window: 7d → Weekly")
+check(windowLabel(minutes: 24 * 60) == "1d window", "window: a day names itself")
+check(windowLabel(minutes: 90) == "Session", "window: any short rolling window is a session")
+check(windowLabel(minutes: 36 * 60) == "36h window", "window: an in-between length names itself")
+check(windowLabel(minutes: 2 * 24 * 60) == "2d window", "window: whole days name themselves")
+
+// The real shape after a Codex plan change: one weekly window, no second one at all.
+var weeklyOnly = Usage()
+weeklyOnly.sessionPct = 4
+weeklyOnly.sessionWindowMins = 10080
+weeklyOnly.sessionEpoch = now.timeIntervalSince1970 + 5 * D
+weeklyOnly.plan = "prolite"
+weeklyOnly.collectedAt = live; weeklyOnly.checkedAt = live
+let woRows = detailRows(.codex, weeklyOnly, now: now)
+check(woRows.map { $0.label } == ["Weekly", "Plan"],
+      "rows: a weekly-only plan labels its window Weekly and grows no empty second row")
+check(woRows[0].trailing == "5d 0h left", "rows: weekly-only reset time")
+check(!detailLines(.codex, weeklyOnly, now: now).contains { $0.hasPrefix("Weekly: ?") },
+      "detail: no '?' row for a window the plan does not meter")
+check(isCodexAvailable(weeklyOnly), "codex: a weekly-only plan is still available")
+check(sessionMaxSeconds(weeklyOnly) == 10080 * 60 + 3600, "window: max tracks the weekly window")
+check(sessionWindowSeconds(weeklyOnly) == 7 * D, "window: 7 days of chart domain")
+
+// MARK: axisTicks — a readable handful of gridlines at any window length
+let fiveHour = axisTicks(spanSeconds: 5 * H)
+check(fiveHour == AxisTicks(step: H, unit: .hours, count: 5), "axis: 5h window → hourly")
+check(axisTickLabel(3, fiveHour) == "3h", "axis: hour labels")
+let week = axisTicks(spanSeconds: 7 * D)
+check(week == AxisTicks(step: D, unit: .days, count: 7), "axis: weekly window → daily")
+check(axisTickLabel(5, week) == "5d", "axis: day labels")
+check(axisTicks(spanSeconds: 24 * H).unit == .hours, "axis: a day still reads in hours")
+check(axisTicks(spanSeconds: 24 * H).count <= 10, "axis: a day stays under ten gridlines")
+check(axisTicks(spanSeconds: 7 * D).count <= 10, "axis: a week stays under ten gridlines")
+check(axisTicks(spanSeconds: 30 * D).unit == .days, "axis: a month reads in days")
+
+// MARK: history sampling follows the window, so a long one is covered end to end
+var wk = SessionHistory(windowEpoch: nil, points: [])
+let w0 = 2_000_000.0
+for i in 0 ..< 400 {   // one reading a minute for ~6.6 hours of a weekly window
+    wk = updatedHistory(wk, sessionEpoch: w0 + 7 * D, pct: i / 10,
+                        now: w0 + Double(i) * 60, windowSeconds: 7 * D)
+}
+check(wk.points.count < 30, "history: a weekly window samples slowly, not once a minute")
+var sh = SessionHistory(windowEpoch: nil, points: [])
+for i in 0 ..< 400 {
+    sh = updatedHistory(sh, sessionEpoch: w0 + 5 * H, pct: i / 10,
+                        now: w0 + Double(i) * 60, windowSeconds: 5 * H)
+}
+check(sh.points.count > 300, "history: a 5h window still samples every reading")
+
+// MARK: chartDomain — a sliding reset must not push every sample off the chart
+let t0 = 1_800_000.0
+// A real boundary: the window runs from reset − length to reset.
+let fixed = chartDomain(resetEpoch: t0 + 2 * H, windowSeconds: 5 * H, now: t0)
+check(fixed == ChartDomain(start: t0 + 2 * H - 5 * H, end: t0 + 2 * H, anchoredToNow: false),
+      "domain: a reset inside the window anchors to the boundary")
+// Codex's weekly limit with little usage answers "now + 7 days" every collection, so the
+// boundary is a horizon that slides: anchor to now, or every recorded sample lands behind
+// the left edge and the whole line piles up on the y-axis.
+let rolling = chartDomain(resetEpoch: t0 + 7 * D, windowSeconds: 7 * D, now: t0)
+check(rolling == ChartDomain(start: t0 - 7 * D, end: t0, anchoredToNow: true),
+      "domain: a reset a full window away anchors to now")
+check(chartDomain(resetEpoch: t0 + 7 * D - 60, windowSeconds: 7 * D, now: t0).anchoredToNow,
+      "domain: a minute of collector lag still reads as sliding")
+check(!chartDomain(resetEpoch: t0 + 7 * D - 3600, windowSeconds: 7 * D, now: t0).anchoredToNow,
+      "domain: an hour into a real weekly window is a boundary, not a slide")
+check(chartDomain(resetEpoch: nil, windowSeconds: 5 * H, now: t0).anchoredToNow,
+      "domain: no reset time → anchor to now")
+// The samples the live cache held when this was found: 28h of readings against a window whose
+// start had slid to the present.
+let slidStart = chartDomain(resetEpoch: t0 + 7 * D, windowSeconds: 7 * D, now: t0).start
+check(slidStart <= t0 - 28 * H, "domain: a sample from 28h ago still falls inside the anchored domain")
+
+// MARK: axis labels count down when the domain ends at now
+let weekTicks = axisTicks(spanSeconds: 7 * D)
+check(axisTickLabelAgo(0, weekTicks, span: 7 * D) == "7d", "axis: left edge is a whole window ago")
+check(axisTickLabelAgo(5, weekTicks, span: 7 * D) == "2d", "axis: ticks count down")
+check(axisTickLabelAgo(7, weekTicks, span: 7 * D) == "now", "axis: right edge is now")
+let hourTicks = axisTicks(spanSeconds: 5 * H)
+check(axisTickLabelAgo(0, hourTicks, span: 5 * H) == "5h", "axis: hours count down too")
+check(axisTickLabelAgo(5, hourTicks, span: 5 * H) == "now", "axis: hours reach now")
+
+// MARK: a long window reports roll-off instead of freezing at a high-water mark
+var longW = SessionHistory(windowEpoch: nil, points: [])
+let lw = 3_000_000.0
+longW = updatedHistory(longW, sessionEpoch: lw + 7 * D, pct: 40, now: lw, windowSeconds: 7 * D)
+longW = updatedHistory(longW, sessionEpoch: lw + 7 * D, pct: 22, now: lw + 2 * H, windowSeconds: 7 * D)
+check(longW.points.last?.pct == 22,
+      "history: over a weekly window a drop is real roll-off, not noise")
+var shortW = SessionHistory(windowEpoch: nil, points: [])
+shortW = updatedHistory(shortW, sessionEpoch: lw + 5 * H, pct: 40, now: lw, windowSeconds: 5 * H)
+shortW = updatedHistory(shortW, sessionEpoch: lw + 5 * H, pct: 22, now: lw + 120, windowSeconds: 5 * H)
+check(shortW.points.last?.pct == 40,
+      "history: over a session window a dip is still held at the running peak")
+
+// MARK: updatedClock
+check(updatedClock(nil) == nil, "clock: nil → nil")
+check(updatedClock("not a date") == nil, "clock: unparsable → nil")
+check(updatedClock("2026-09-16T09:54:12Z") != nil, "clock: ISO-8601 UTC parses")
+check(updatedClock("2026-09-16T09:54:12Z")?.count == 5, "clock: renders as HH:mm")
 check(tooltipText(claude: claudeU(error: "logged_out"), codex: cx, now: now)
         .contains("Claude · Signed out"),
       "tooltip: a signed-out Claude is named once, not twice, alongside Codex")
@@ -350,6 +516,70 @@ check(tooltipText(claude: nil, codex: cx, now: now).contains("Claude: no data"),
       "tooltip: a missing Claude cache is stated, not hidden")
 check(tooltipText(claude: claudeU(epoch: in4h, collectedAt: oldISO), codex: cx, now: now)
         .contains("⚠ Claude: not updating"), "tooltip: names which provider stalled")
+
+// MARK: pace bar
+do {
+    let t0 = now.timeIntervalSince1970 - 3 * H       // session started 3h ago
+    let pts = [HistoryPoint(t: t0 + 60, pct: 0), HistoryPoint(t: t0 + 0.5 * H, pct: 5),
+               HistoryPoint(t: t0 + 1.5 * H, pct: 10), HistoryPoint(t: t0 + 2.5 * H, pct: 30)]
+    let seg = paceSegments(points: pts, windowStart: t0, windowSeconds: 5 * H, bucketSeconds: H,
+                           pct: 36, now: now.timeIntervalSince1970 - 60)
+    check(seg.segments.count == 5, "pace: a 5h window has five hourly buckets")
+    check(seg.segments == [5, 5, 26, 0, 0], "pace: each bucket holds the usage added in it")
+    check(seg.currentIndex == 2, "pace: the bucket holding now is marked")
+    check(abs(seg.baseline + seg.segments.reduce(0, +) - 36) < 0.001, "pace: parts sum to the live reading")
+    let pre = paceSegments(points: [HistoryPoint(t: t0 + 2.2 * H, pct: 51)], windowStart: t0,
+                           windowSeconds: 5 * H, bucketSeconds: H, pct: 53, now: t0 + 2.5 * H)
+    check(pre.baseline == 51 && pre.segments == [0, 0, 2, 0, 0], "pace: usage before recording is baseline")
+    let dip = paceSegments(points: [HistoryPoint(t: t0, pct: 20), HistoryPoint(t: t0 + 1.5 * H, pct: 40)],
+                           windowStart: t0, windowSeconds: 5 * H, bucketSeconds: H, pct: 30, now: t0 + 2.5 * H)
+    check(abs(dip.baseline + dip.segments.reduce(0, +) - 30) < 0.001 && dip.segments.allSatisfy { $0 >= 0 },
+          "pace: a dip is scaled to fit, never negative")
+    let dom = ChartDomain(start: t0, end: t0 + 5 * H, anchoredToNow: false)
+    let fast = paceBar(label: "Session", pct: 90, points: pts, domain: dom, trailing: "", now: t0 + 2.5 * H)
+    check(fast?.paceRatio.map { abs($0 - 1.8) < 0.001 } ?? false, "pace: ratio is pct over elapsed share")
+    check(fast?.projection?.hasPrefix("at this pace: out ~") ?? false, "pace: a fast pace projects a run-out time")
+    let slow = paceBar(label: "Session", pct: 20, points: pts, domain: dom, trailing: "", now: t0 + 2.5 * H)
+    check(slow?.projection == "at this pace: ~40% by reset", "pace: a slow pace projects the reset reading")
+    let rolling = paceBar(label: "Weekly", pct: 20, points: pts,
+                          domain: ChartDomain(start: t0, end: t0 + 7 * D, anchoredToNow: true), trailing: "", now: t0 + H)
+    check(rolling?.elapsed == nil && rolling?.paceRatio == nil, "pace: a rolling limit has no pace marker")
+    check(rolling?.segments.count == 7, "pace: a weekly window has seven daily buckets")
+    check(paceBar(label: "x", pct: nil, points: [], domain: dom, trailing: "", now: t0) == nil, "pace: no reading → no bar")
+}
+
+do {
+    let w = 5 * 3600.0
+    check(usagePace([HistoryPoint(t: 0, pct: 10)], windowSeconds: w) == nil, "pace slope: one sample → nil")
+    check(usagePace([HistoryPoint(t: 0, pct: 10), HistoryPoint(t: 30, pct: 12)], windowSeconds: w) == nil,
+          "pace slope: under a minute → nil")
+    let even = usagePace([HistoryPoint(t: 0, pct: 10), HistoryPoint(t: 600, pct: 13)], windowSeconds: w) ?? 0
+    check(abs(even - 0.9) < 0.001, "pace slope: 3% in 10 min on 5h is 0.9")
+    check(shimmerSpeed(pace: nil) == 1, "shimmer: unknown pace → 1x")
+    check(shimmerSpeed(pace: 0) == 0.5, "shimmer: flat usage → slowest, 0.5x")
+    check(shimmerSpeed(pace: 0.5) == 1 && shimmerSpeed(pace: 1.5) == 2, "shimmer: speed follows the slope")
+    check(shimmerSpeed(pace: 20) == 3, "shimmer: speed is capped at 3x")
+}
+
+do {
+    let n = Date(timeIntervalSince1970: 1_000_000_000)
+    var u = Usage(); u.weeklyPct = 30
+    u.weeklyEpoch = n.timeIntervalSince1970 + 2 * 86400   // 2 days left of 7
+    check(abs((weeklyElapsedFraction(u, now: n) ?? -1) - 5.0 / 7) < 0.0001, "weekly marker: 5 of 7 days elapsed")
+    u.weeklyEpoch = n.timeIntervalSince1970 + 7 * 86400   // rolling: reset a full window away
+    check(weeklyElapsedFraction(u, now: n) == nil, "weekly marker: a rolling limit has no marker")
+    u.weeklyEpoch = nil
+    check(weeklyElapsedFraction(u, now: n) == nil, "weekly marker: no reset → no marker")
+}
+
+do {
+    let pts = [HistoryPoint(t: 0, pct: 4), HistoryPoint(t: 60, pct: 4), HistoryPoint(t: 120, pct: 5),
+               HistoryPoint(t: 180, pct: 5)]
+    check(activityRiseTime(pts, now: 200, within: 300) == 120, "activity: last rise within the window")
+    check(activityRiseTime(pts, now: 500, within: 300) == nil, "activity: a rise older than the window is ignored")
+    check(activityRiseTime([HistoryPoint(t: 0, pct: 5), HistoryPoint(t: 60, pct: 5)], now: 60, within: 300) == nil,
+          "activity: flat usage is not in use")
+}
 
 print("\n\(total - failed)/\(total) passed" + (failed == 0 ? " ✅" : "  (\(failed) FAILED) ❌"))
 exit(failed == 0 ? 0 : 1)

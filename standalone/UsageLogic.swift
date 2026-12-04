@@ -30,6 +30,7 @@ struct Usage: Equatable {
     var resetCredits: Int?         // Codex rate-limit reset credits available
     var sessionWindowMins: Int?    // measured session window length (Codex reports it)
     var weeklyWindowMins: Int?
+    var account: String?           // signed-in account fingerprint (Codex only), to spot a switch
     var error: String?
     var collectedAt: String?
     var checkedAt: String?
@@ -49,6 +50,7 @@ struct Usage: Equatable {
         u.modelLabel = str("weekly_model_label"); u.modelPct = int("weekly_model_pct")
         u.plan = str("plan"); u.resetCredits = int("reset_credits")
         u.sessionWindowMins = int("session_window_mins"); u.weeklyWindowMins = int("weekly_window_mins")
+        u.account = str("account")
         u.error = str("error"); u.collectedAt = str("collected_at"); u.checkedAt = str("checked_at")
         return u
     }
@@ -119,9 +121,20 @@ func compareVersions(_ a: String, _ b: String) -> Int {
 /// and the new one; once we've locked onto the later (new) window, a reading whose session
 /// reset time jumps more than `thresholdSeconds` *earlier* is a stale old-window flip.
 /// (Normal drift is only minutes, so it's always adopted.)
-func shouldAdopt(newEpoch: Double?, lastEpoch: Double?, thresholdSeconds: Double = 2 * 3600) -> Bool {
+/// A reading from a different signed-in account is always adopted: its window is unrelated to
+/// the old account's and may legitimately reset hours earlier.
+func shouldAdopt(newEpoch: Double?, lastEpoch: Double?, newAccount: String? = nil, lastAccount: String? = nil,
+                 thresholdSeconds: Double = 2 * 3600) -> Bool {
+    if isAccountSwitch(newAccount: newAccount, lastAccount: lastAccount) { return true }
     guard let ne = newEpoch, let oe = lastEpoch else { return true }
     return !(oe - ne > thresholdSeconds)
+}
+
+/// Both readings name an account and they differ. A missing fingerprint (older collector,
+/// Claude) is never treated as a switch.
+func isAccountSwitch(newAccount: String?, lastAccount: String?) -> Bool {
+    guard let n = newAccount, let o = lastAccount else { return false }
+    return n != o
 }
 
 // A recorded session-usage sample and the rolling history for the current session window.
@@ -133,22 +146,31 @@ struct SessionHistory: Equatable, Codable {
 
 /// Append a sample to the session history, resetting it when a new session window begins.
 ///   - a new window (reset time jumps > 1h forward) clears the points
-///   - samples are throttled to ~one per `minInterval` seconds
+///   - samples are throttled to ~one per `minInterval` seconds, but never faster than the
+///     window needs: a 7-day window sampled every 50 s would fill `historyTargetSamples` in
+///     eight hours and the chart would show only the tail of the window
 ///   - the history is capped at `maxPoints`
+///   - `newWindowJump` is how far the reset time must move forward to count as a new window.
+///     An hour suits a 5-hour session; a weekly limit uses a day, so a rolling reset that
+///     slid forward while the app was closed for a few hours does not wipe the week.
 func updatedHistory(_ h: SessionHistory, sessionEpoch: Double?, pct: Int?, now: Double,
-                    windowSeconds: Double = 5 * 3600, minInterval: Double = 50, maxPoints: Int = 600) -> SessionHistory {
+                    windowSeconds: Double = 5 * 3600, minInterval: Double = 50, maxPoints: Int = 600,
+                    newWindowJump: Double = 3600) -> SessionHistory {
     var out = h
     if let se = sessionEpoch {
-        let isNew = (out.windowEpoch == nil) || (se - out.windowEpoch! > 3600)  // new window (reset)
+        let isNew = (out.windowEpoch == nil) || (se - out.windowEpoch! > newWindowJump)  // new window (reset)
         out.windowEpoch = se
         if isNew { out.points = [] }   // wipe on reset; record only what we actually measure
     }
     guard let p = pct else { return out }
-    if let last = out.points.last, now - last.t < minInterval { return out }
-    // Cumulative-since-reset view: usage never decreases within a window. A rolling-window
-    // roll-off or /usage noise is held at the running peak; it resets to 0 on a new window.
-    let cumulative = max(p, out.points.last?.pct ?? p)
-    out.points.append(HistoryPoint(t: now, pct: cumulative))
+    let interval = max(minInterval, windowSeconds / Double(historyTargetSamples))
+    if let last = out.points.last, now - last.t < interval { return out }
+    // Cumulative-since-reset view: over a short window usage effectively only climbs, so a dip
+    // is read as roll-off noise and held at the running peak. Over a long one (a weekly limit)
+    // usage genuinely ages out of the window and falling back is the true reading — holding the
+    // peak there would freeze the line at a high-water mark for days.
+    let pct = windowSeconds <= monotonicWindowSeconds ? max(p, out.points.last?.pct ?? p) : p
+    out.points.append(HistoryPoint(t: now, pct: pct))
     // Drop anything older than the current window — leftover garbage if a reset was ever
     // missed (app not running at reset, etc.). Keyed on `now`, not the drifting reset time.
     let cutoff = now - windowSeconds - 600
@@ -156,6 +178,14 @@ func updatedHistory(_ h: SessionHistory, sessionEpoch: Double?, pct: Int?, now: 
     if out.points.count > maxPoints { out.points.removeFirst(out.points.count - maxPoints) }
     return out
 }
+
+/// Longest window over which a usage dip is treated as noise rather than as real roll-off.
+/// Claude's 5-hour session sits well inside it; a weekly limit does not.
+let monotonicWindowSeconds: Double = 12 * 3600
+
+/// Samples to spread across a window. The interval is derived from it so a long window is
+/// covered end to end; `maxPoints` stays a separate safety cap on what is kept.
+let historyTargetSamples = 600
 
 private let staleISOFormatter = ISO8601DateFormatter()
 
@@ -229,6 +259,21 @@ func sessionWindowSeconds(_ u: Usage?, fallback: Double = 5 * 3600) -> Double {
     guard let m = u?.sessionWindowMins, m > 0 else { return fallback }
     return Double(m) * 60
 }
+
+/// What to call a usage window of this length. Plans differ in what they meter: Claude's is a
+/// rolling 5 hours, and a Codex plan may meter a 5-hour window, a weekly one, or only one of
+/// the two — so the name has to follow the measured window rather than be assumed.
+func windowLabel(minutes: Int?) -> String {
+    guard let m = minutes, m > 0 else { return "Session" }   // Claude reports no length; it is 5h
+    if m <= 12 * 60 { return "Session" }
+    if m >= 6 * 24 * 60 { return "Weekly" }
+    if m % (24 * 60) == 0 { return "\(m / (24 * 60))d window" }
+    return "\(m / 60)h window"
+}
+
+/// Name for a provider's second window. It is the longer of the two by construction, so an
+/// unreported length means weekly rather than falling back to the session name.
+func secondWindowLabel(_ u: Usage) -> String { windowLabel(minutes: u.weeklyWindowMins ?? 7 * 24 * 60) }
 
 /// Largest remaining time still believable for a weekly window: 7 days plus a day of slack.
 /// Anything above it is a mid-reset parse artifact, not a real reading.
@@ -305,7 +350,40 @@ struct Seg: Equatable {
 /// the length of the window it is measured against.
 enum BarIcon: Equatable { case none, hourglass(Int, Int), spinner }
 
-struct BarRender: Equatable { let segments: [Seg]; let icon: BarIcon }
+/// A weekly-usage progress bar drawn behind a run of menu bar segments: the run `range` of
+/// `segments` belonging to `provider`, filled to `fraction` (0...1) of the weekly window.
+/// `elapsed` (0...1) is how far through the weekly window now is, drawn as a small ▼ on the
+/// bar; nil on a rolling limit, which has no reset boundary to count towards.
+struct WeeklyBand: Equatable {
+    let provider: Provider; let fraction: Double; let range: Range<Int>
+    var elapsed: Double? = nil
+}
+
+struct BarRender: Equatable { let segments: [Seg]; let icon: BarIcon; var bands: [WeeklyBand] = [] }
+
+/// The weekly fraction to draw behind a provider's figures, or nil when there is nothing
+/// trustworthy to show: no reading, signed out, stale data, or a plan without a weekly window.
+func weeklyBandFraction(_ u: Usage?, now: Date) -> Double? {
+    guard let u = u, !isLoggedOut(u), !isDataUntrusted(u, now: now), let w = u.weeklyPct else { return nil }
+    return min(1, max(0, Double(w) / 100))
+}
+
+/// How far through the weekly window `now` is (0...1), or nil without a real reset boundary.
+func weeklyElapsedFraction(_ u: Usage?, now: Date) -> Double? {
+    guard let u = u else { return nil }
+    let window = (u.weeklyWindowMins ?? 0) > 0 ? Double(u.weeklyWindowMins!) * 60 : 7 * 86400
+    let d = chartDomain(resetEpoch: u.weeklyEpoch, windowSeconds: window, now: now.timeIntervalSince1970)
+    guard !d.anchoredToNow else { return nil }
+    return min(1, max(0, (now.timeIntervalSince1970 - d.start) / window))
+}
+
+/// A single-provider bar with that provider's weekly band behind all of its text.
+private func banded(_ r: BarRender, _ p: Provider, _ u: Usage?, now: Date) -> BarRender {
+    guard let f = weeklyBandFraction(u, now: now), !r.segments.isEmpty else { return r }
+    return BarRender(segments: r.segments, icon: r.icon,
+                     bands: [WeeklyBand(provider: p, fraction: f, range: 0..<r.segments.count,
+                                        elapsed: weeklyElapsedFraction(u, now: now))])
+}
 
 /// Menu bar text for a single provider — the historical format: `s14% · w25% · ⏳3h58m`.
 private func singleBar(_ u: Usage?, compact: Bool, animations: Bool, now: Date) -> BarRender {
@@ -314,16 +392,20 @@ private func singleBar(_ u: Usage?, compact: Bool, animations: Bool, now: Date) 
     // the call to action instead of showing figures we can no longer refresh.
     if isLoggedOut(u) { return BarRender(segments: [Seg(text: "⚠ Sign in", level: .critical)], icon: .none) }
     let s = u.sessionPct.map(String.init) ?? "?"
-    let w = u.weeklyPct.map(String.init) ?? "?"
+    // `s` / `w` name the window, not the position: a plan that meters only a weekly window
+    // has no session to report, and labelling it `s` would be a lie.
+    let tag = windowLabel(minutes: u.sessionWindowMins).hasPrefix("Weekly") ? "w" : "s"
+    let second = u.weeklyPct.map(String.init)   // nil when the plan meters one window only
     // Otherwise untrusted (collector stopped or failing): dim and mark, don't imply the old
     // numbers are live.
     if isDataUntrusted(u, now: now) {
-        let body = compact ? "⚠ s\(s)%" : "⚠ s\(s)% · w\(w)%"
+        var body = "⚠ \(tag)\(s)%"
+        if !compact, let w = second { body += " · w\(w)%" }
         return BarRender(segments: [Seg(text: body, level: .dim)], icon: .none)
     }
     let maxSecs = sessionMaxSeconds(u)
-    var segs: [Seg] = [Seg(text: "s\(s)%", level: level(forPct: u.sessionPct))]
-    if !compact {
+    var segs: [Seg] = [Seg(text: "\(tag)\(s)%", level: level(forPct: u.sessionPct))]
+    if !compact, let w = second {
         segs.append(Seg(text: " · ", level: .normal))
         segs.append(Seg(text: "w\(w)%", level: level(forPct: u.weeklyPct)))
     }
@@ -383,18 +465,28 @@ private func dualPart(_ p: Provider, _ u: Usage?, compact: Bool, animations: Boo
 func menuBarRender(claude: Usage?, codex: Usage?, mode: BarMode, compact: Bool,
                    animations: Bool, now: Date = Date()) -> BarRender {
     let codexOK = isCodexAvailable(codex)
+    let claudeBar = { banded(singleBar(claude, compact: compact, animations: animations, now: now),
+                             .claude, claude, now: now) }
     switch mode {
     case .claudeOnly:
-        return singleBar(claude, compact: compact, animations: animations, now: now)
+        return claudeBar()
     case .codexOnly:
-        guard codexOK else { return singleBar(claude, compact: compact, animations: animations, now: now) }
-        return singleBar(codex, compact: compact, animations: animations, now: now)
+        guard codexOK else { return claudeBar() }
+        return banded(singleBar(codex, compact: compact, animations: animations, now: now), .codex, codex, now: now)
     case .both:
-        guard codexOK else { return singleBar(claude, compact: compact, animations: animations, now: now) }
-        var segs = dualPart(.claude, claude, compact: compact, animations: animations, now: now)
-        segs.append(Seg(text: " · ", level: .dim))
-        segs.append(contentsOf: dualPart(.codex, codex, compact: compact, animations: animations, now: now))
-        return BarRender(segments: segs, icon: .none)
+        guard codexOK else { return claudeBar() }
+        var segs: [Seg] = []
+        var bands: [WeeklyBand] = []
+        for (p, u) in [(Provider.claude, claude), (.codex, codex)] {
+            if !segs.isEmpty { segs.append(Seg(text: " · ", level: .dim)) }
+            let part = dualPart(p, u, compact: compact, animations: animations, now: now)
+            if let f = weeklyBandFraction(u, now: now) {
+                bands.append(WeeklyBand(provider: p, fraction: f, range: segs.count..<(segs.count + part.count),
+                                        elapsed: weeklyElapsedFraction(u, now: now)))
+            }
+            segs.append(contentsOf: part)
+        }
+        return BarRender(segments: segs, icon: .none, bands: bands)
     }
 }
 
@@ -409,16 +501,17 @@ func detailLines(_ p: Provider, _ u: Usage, now: Date = Date()) -> [String] {
     // No provider name here: the caller adds one when there are two providers to tell apart.
     if isLoggedOut(u) { return ["Signed out — usage tracking is paused"] }
     var lines: [String] = []
-    let sMax = sessionMaxSeconds(u), wMax = weeklyMaxSeconds
     let s = u.sessionPct.map(String.init) ?? "?"
-    let sRem = remainingTime(epoch: u.sessionEpoch, maxSeconds: sMax, short: false, now: now)?.text
+    let sRem = remainingTime(epoch: u.sessionEpoch, maxSeconds: sessionMaxSeconds(u), short: false, now: now)?.text
         ?? u.sessionReset.map { "resets \($0)" } ?? "reset time unknown"
-    lines.append("Session: \(s)% used · \(sRem)")
-    let w = u.weeklyPct.map(String.init) ?? "?"
-    let wRem = remainingTime(epoch: u.weeklyEpoch, maxSeconds: wMax, short: false, now: now)?.text
-        ?? u.weeklyReset.map { "resets \($0)" } ?? "reset time unknown"
-    lines.append(p == .claude ? "Weekly (all models): \(w)% used · \(wRem)"
-                              : "Weekly: \(w)% used · \(wRem)")
+    lines.append("\(windowLabel(minutes: u.sessionWindowMins)): \(s)% used · \(sRem)")
+    // A plan may meter only one window; there is nothing to report for a second one.
+    if let wp = u.weeklyPct {
+        let wRem = remainingTime(epoch: u.weeklyEpoch, maxSeconds: weeklyMaxSeconds, short: false, now: now)?.text
+            ?? u.weeklyReset.map { "resets \($0)" } ?? "reset time unknown"
+        lines.append(p == .claude ? "Weekly (all models): \(wp)% used · \(wRem)"
+                                  : "\(secondWindowLabel(u)): \(wp)% used · \(wRem)")
+    }
     if let ml = u.modelLabel, let mp = u.modelPct { lines.append("Weekly (\(ml)): \(mp)%") }
     if let plan = u.plan {
         var line = "Plan: \(plan)"
@@ -454,4 +547,279 @@ func tooltipText(claude: Usage?, codex: Usage?, now: Date = Date()) -> String {
     }
     if showCodex, let x = codex { block(.codex, x) }
     return lines.joined(separator: "\n")
+}
+
+// MARK: - Structured detail rows (the side-by-side dropdown panels)
+
+/// One line of a provider's panel, split so the columns can be aligned across providers:
+/// `Session   14%   3h 58m left`. `trailing` is empty when there is no reset time to show.
+struct DetailRow: Equatable { let label: String; let value: String; let trailing: String }
+
+/// A provider's readings as aligned rows. Same facts as `detailLines`, which stays the
+/// single-string form used for the tooltip; this is the form the dropdown lays out in columns.
+func detailRows(_ p: Provider, _ u: Usage, now: Date = Date()) -> [DetailRow] {
+    let firstLabel = windowLabel(minutes: u.sessionWindowMins)
+    if isLoggedOut(u) {
+        return [DetailRow(label: firstLabel, value: u.sessionPct.map { "\($0)%" } ?? "?", trailing: "last measured"),
+                DetailRow(label: "Weekly", value: u.weeklyPct.map { "\($0)%" } ?? "?", trailing: "")]
+    }
+    var rows: [DetailRow] = []
+    let sRem = remainingTime(epoch: u.sessionEpoch, maxSeconds: sessionMaxSeconds(u), short: false, now: now)?.text
+        ?? u.sessionReset.map { "resets \($0)" } ?? ""
+    rows.append(DetailRow(label: firstLabel, value: u.sessionPct.map { "\($0)%" } ?? "?", trailing: sRem))
+    // A plan may meter only one window; an absent second one gets no row rather than a "?".
+    if let wp = u.weeklyPct {
+        let wRem = remainingTime(epoch: u.weeklyEpoch, maxSeconds: weeklyMaxSeconds, short: false, now: now)?.text
+            ?? u.weeklyReset.map { "resets \($0)" } ?? ""
+        rows.append(DetailRow(label: p == .claude ? "Weekly" : secondWindowLabel(u),
+                              value: "\(wp)%", trailing: wRem))
+    }
+    if let ml = u.modelLabel, let mp = u.modelPct {
+        rows.append(DetailRow(label: ml, value: "\(mp)%", trailing: ""))
+    }
+    if let plan = u.plan {
+        let credits = (u.resetCredits ?? 0) > 0 ? "\(u.resetCredits!) reset\(u.resetCredits! == 1 ? "" : "s") available" : ""
+        rows.append(DetailRow(label: "Plan", value: plan, trailing: credits))
+    }
+    return rows
+}
+
+private let updatedISOParser = ISO8601DateFormatter()
+private let updatedClockFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "HH:mm"      // local time; the collector writes UTC
+    return f
+}()
+
+/// The collection time as a local wall clock (`17:26`). The panels have no room for a full
+/// ISO timestamp, and "when was this last true" is the only question it answers.
+func updatedClock(_ iso: String?) -> String? {
+    guard let s = iso, let d = updatedISOParser.date(from: s) else { return nil }
+    return updatedClockFormatter.string(from: d)
+}
+
+
+// MARK: - Chart x-axis
+
+/// The unit an x-axis tick is counted in.
+enum AxisUnit: Equatable { case hours, days }
+
+/// Tick spacing for a window of `spanSeconds`, kept to a readable handful of gridlines
+/// whether the window is five hours or a week.
+struct AxisTicks: Equatable { let step: Double; let unit: AxisUnit; let count: Int }
+
+func axisTicks(spanSeconds: Double) -> AxisTicks {
+    let span = max(spanSeconds, 1)
+    let step: Double
+    let unit: AxisUnit
+    switch span {
+    case ..<(8 * 3600 + 1):     step = 3600;      unit = .hours   // 5h window → 0h…5h
+    case ..<(2 * 86400 + 1):    step = 6 * 3600;  unit = .hours   // a day or two → every 6h
+    case ..<(4 * 86400 + 1):    step = 12 * 3600; unit = .hours
+    default:                    step = 86400;     unit = .days    // a week → 0d…7d
+    }
+    return AxisTicks(step: step, unit: unit, count: max(1, Int((span / step).rounded())))
+}
+
+/// Label for the `index`-th tick: `3h`, `18h`, `5d`.
+func axisTickLabel(_ index: Int, _ ticks: AxisTicks) -> String {
+    let seconds = Double(index) * ticks.step
+    switch ticks.unit {
+    case .hours: return "\(Int((seconds / 3600).rounded()))h"
+    case .days:  return "\(Int((seconds / 86400).rounded()))d"
+    }
+}
+
+
+// MARK: - Chart x-domain
+
+/// Where a chart's x-axis starts and ends, and whether it is anchored to now.
+///
+/// Normally a window has a real boundary: it runs from `reset − length` to `reset`, and that
+/// is what makes "0h…5h since the reset" comparable between windows.
+///
+/// A rolling limit has no such boundary. Codex's weekly limit reports `resetsAt` as the moment
+/// the oldest counted usage ages out, so with little or no usage it answers "now + 7 days" and
+/// slides forward every single collection. Anchoring to that would put the window start at
+/// *now*, leaving every sample already recorded behind the left edge — the whole line piles up
+/// on the y-axis. When the reset is a full window away there is nothing to anchor to, so the
+/// domain is pinned to now and the axis reads as time ago.
+struct ChartDomain: Equatable { let start: Double; let end: Double; let anchoredToNow: Bool }
+
+/// Tolerance on "a full window away". The collectors run once a minute, so a sliding reset
+/// stays within about a minute of the full length; a real boundary older than this reads as
+/// the boundary it is.
+let rollingWindowToleranceSeconds: Double = 600
+
+func chartDomain(resetEpoch: Double?, windowSeconds: Double, now: Double) -> ChartDomain {
+    guard let reset = resetEpoch, reset > 0 else {
+        return ChartDomain(start: now - windowSeconds, end: now, anchoredToNow: true)
+    }
+    if reset - now >= windowSeconds - rollingWindowToleranceSeconds {
+        return ChartDomain(start: now - windowSeconds, end: now, anchoredToNow: true)
+    }
+    return ChartDomain(start: reset - windowSeconds, end: reset, anchoredToNow: false)
+}
+
+/// Label for the `index`-th tick when the domain is anchored to now: the left edge is a whole
+/// window ago and the right edge is the present, so the ticks count down to `now`.
+func axisTickLabelAgo(_ index: Int, _ ticks: AxisTicks, span: Double) -> String {
+    let remaining = span - Double(index) * ticks.step
+    if remaining <= ticks.step / 2 { return "now" }
+    switch ticks.unit {
+    case .hours: return "\(Int((remaining / 3600).rounded()))h"
+    case .days:  return "\(Int((remaining / 86400).rounded()))d"
+    }
+}
+
+
+// MARK: - Panel style and the segmented pace bar
+
+/// How each provider's usage is drawn in the dropdown panel.
+enum PanelStyle: String, CaseIterable {
+    case chart, bars, both
+    var title: String {
+        switch self {
+        case .chart: return "Trend chart"
+        case .bars: return "Pace bars"
+        case .both: return "Chart + pace bars"
+        }
+    }
+}
+
+/// One usage window drawn as a progress bar whose fill is split by time.
+///
+/// Each segment is the usage added during one time bucket (an hour of a 5-hour session, a day
+/// of a week), so a wide segment is a steep stretch of the trend line. `baseline` is usage
+/// already present when recording began, which cannot be attributed to any bucket.
+struct PaceBar: Equatable {
+    let label: String
+    let pct: Int
+    let baseline: Double          // percentage points recorded before history began
+    let segments: [Double]        // percentage points per bucket, oldest first
+    let currentIndex: Int?        // bucket containing now
+    let bucketLabels: [String]    // ruler labels, one per bucket end (1h…5h, 1d…7d)
+    let elapsed: Double?          // 0…1 of the window elapsed; nil on a rolling limit
+    let paceRatio: Double?        // pct ÷ (elapsed × 100); nil when not meaningful
+    let projection: String?       // "at this pace: out ~13:40" / "~72% by reset"
+    let trailing: String          // remaining time text
+}
+
+/// Bucket length for a window: hourly up to half a day, daily beyond.
+func paceBucketSeconds(windowSeconds: Double) -> Double {
+    windowSeconds <= monotonicWindowSeconds ? 3600 : 86400
+}
+
+/// Usage per time bucket since the window start.
+///   - the value at a bucket's end is the last sample at or before it
+///   - the bucket holding `now` ends at the live reading, so the bar always sums to `pct`
+///   - a dip (usage ageing out of a rolling limit) never makes a segment negative; when that
+///     leaves the parts summing past `pct`, they are scaled down to fit
+func paceSegments(points: [HistoryPoint], windowStart: Double, windowSeconds: Double,
+                  bucketSeconds: Double, pct: Int, now: Double)
+    -> (baseline: Double, segments: [Double], currentIndex: Int?) {
+    let count = max(1, Int((windowSeconds / bucketSeconds).rounded(.up)))
+    let pts = points.sorted { $0.t < $1.t }
+    let current = Double(max(0, pct))
+    guard let first = pts.first else {
+        // Nothing recorded: the whole reading is unattributed.
+        return (current, Array(repeating: 0, count: count), nil)
+    }
+    // Samples from before this window belong to an earlier one only on a fixed window; there
+    // the baseline is whatever the first in-window sample says.
+    let baseline = Double(first.pct)
+    let nowIdx = Int(((now - windowStart) / bucketSeconds).rounded(.down))
+    var segs = Array(repeating: 0.0, count: count)
+    var prev = baseline
+    for i in 0 ..< count {
+        let end = windowStart + Double(i + 1) * bucketSeconds
+        if end <= first.t { continue }               // before recording began
+        if i > nowIdx { break }                      // the future
+        var v: Double
+        if i == nowIdx {
+            v = current
+        } else {
+            v = Double(pts.last { $0.t <= end }?.pct ?? first.pct)
+        }
+        if v < 0 { v = 0 }
+        segs[i] = max(0, v - prev)
+        prev = v
+    }
+    let sum = baseline + segs.reduce(0, +)
+    if sum > current, sum > 0 {
+        let k = current / sum
+        return (baseline * k, segs.map { $0 * k }, (0 ..< count).contains(nowIdx) ? nowIdx : nil)
+    }
+    return (baseline, segs, (0 ..< count).contains(nowIdx) ? nowIdx : nil)
+}
+
+private let paceClock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm"; return f }()
+private let paceDayClock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "EEE HH:mm"; return f }()
+
+/// Build the pace bar for one window.
+///   - the even-pace marker and ratio need a real boundary; a rolling limit (`anchoredToNow`)
+///     has no reset to pace towards, so both are left out there
+///   - the ratio is held back for the first 5% of a window, where one early burst would read
+///     as a wildly fast pace
+func paceBar(label: String, pct: Int?, points: [HistoryPoint], domain: ChartDomain,
+             trailing: String, now: Double) -> PaceBar? {
+    guard let pct = pct else { return nil }
+    let window = max(domain.end - domain.start, 1)
+    let bucket = paceBucketSeconds(windowSeconds: window)
+    let parts = paceSegments(points: points, windowStart: domain.start, windowSeconds: window,
+                             bucketSeconds: bucket, pct: pct, now: now)
+    // Ruler labels for the end of each bucket: 1h…5h, 1d…7d.
+    let labels: [String] = parts.segments.indices.map { i in bucket < 86400 ? "\(i + 1)h" : "\(i + 1)d" }
+    var elapsed: Double?, ratio: Double?, projection: String?
+    if !domain.anchoredToNow {
+        let e = min(max((now - domain.start) / window, 0), 1)
+        elapsed = e
+        if e >= 0.05, pct > 0 {
+            let r = Double(pct) / (e * 100)
+            ratio = r
+            let runOut = domain.start + (now - domain.start) * 100 / Double(pct)
+            if pct >= 100 {
+                projection = nil
+            } else if runOut < domain.end {
+                let f = bucket < 86400 ? paceClock : paceDayClock
+                projection = "at this pace: out ~\(f.string(from: Date(timeIntervalSince1970: runOut)))"
+            } else {
+                projection = "at this pace: ~\(Int((r * 100).rounded()))% by reset"
+            }
+        }
+    }
+    return PaceBar(label: label, pct: pct, baseline: parts.baseline, segments: parts.segments,
+                   currentIndex: parts.currentIndex, bucketLabels: labels, elapsed: elapsed,
+                   paceRatio: ratio, projection: projection, trailing: trailing)
+}
+
+/// How far back the usage slope looks.
+let usagePaceLookback: Double = 10 * 60
+
+/// Usage growth over the samples (oldest to newest), relative to the window: 1.0 means usage
+/// is rising at the rate that would use the whole window up over its full length (20%/h on a
+/// 5-hour session). Nil until the samples span at least a minute.
+func usagePace(_ pts: [HistoryPoint], windowSeconds: Double) -> Double? {
+    guard let a = pts.first, let b = pts.last, b.t - a.t >= 60, windowSeconds > 0 else { return nil }
+    let rise = Double(max(0, b.pct - a.pct)) / 100
+    return rise / ((b.t - a.t) / windowSeconds)
+}
+
+/// Shimmer speed multiplier for a usage pace, following the slope both ways: 0.5x + pace,
+/// so a flat or barely rising reading is slow (0.5x), an even pace is 1.5x, and the speed
+/// keeps climbing with the slope up to 3x (pace 2.5, 50%/h on a 5-hour session).
+func shimmerSpeed(pace: Double?) -> Double {
+    guard let p = pace else { return 1 }
+    return min(3.0, max(0.5, 0.5 + p))
+}
+
+/// Time of the most recent reading within `within` seconds of `now` that rose above the one
+/// before it, or nil when usage did not rise in that span.
+func activityRiseTime(_ pts: [HistoryPoint], now: Double, within: Double) -> Double? {
+    guard pts.count >= 2 else { return nil }
+    for i in stride(from: pts.count - 1, through: 1, by: -1) {
+        guard now - pts[i].t <= within else { return nil }
+        if pts[i].pct > pts[i - 1].pct { return pts[i].t }
+    }
+    return nil
 }

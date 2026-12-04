@@ -19,6 +19,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let codexHistoryURL = URL(fileURLWithPath: NSString(string: "~/.claude-usage/codex-session-history.json").expandingTildeInPath)
     private var history = SessionHistory(windowEpoch: nil, points: [])       // Claude session trend
     private var codexHistory = SessionHistory(windowEpoch: nil, points: [])  // Codex session trend
+    // Weekly trends, recorded separately: they feed the weekly pace bar's daily segments.
+    private let weeklyHistoryURL = URL(fileURLWithPath: NSString(string: "~/.claude-usage/weekly-history.json").expandingTildeInPath)
+    private let codexWeeklyHistoryURL = URL(fileURLWithPath: NSString(string: "~/.claude-usage/codex-weekly-history.json").expandingTildeInPath)
+    private var weeklyHistory = SessionHistory(windowEpoch: nil, points: [])
+    private var codexWeeklyHistory = SessionHistory(windowEpoch: nil, points: [])
     private var lastGood: Usage?                 // keep last successful read to avoid flicker
     private var codexLastGood: Usage?
     // Brand colours: Claude orange, Codex blue. They identify a provider wherever both appear
@@ -35,6 +40,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func providerColor(_ p: Provider) -> NSColor {
         p == .claude ? AppDelegate.claudeInk : AppDelegate.codexInk
     }
+    // The C / X tag over a filled weekly band. The fill is translucent, so it reads darker than
+    // the tag's brand colour in both appearances; white stands out on it either way.
+    private static let bandInverseInk = NSColor.white
+    // Weekly band fill: deeper, more saturated shades of the brand colours, drawn nearly
+    // opaque so the bar reads as a solid gauge. Everything over the fill is drawn white.
+    private static let claudeBandFill = NSColor(srgbRed: 0.85, green: 0.40, blue: 0.08, alpha: 1)
+    private static let codexBandFill  = NSColor(srgbRed: 0.08, green: 0.34, blue: 0.88, alpha: 1)
+    // The "in use" line: a neon shade of each brand colour (fully saturated, full brightness),
+    // so it glows over both the deep fill and the track.
+    private static let claudeLine = NSColor(srgbRed: 1.00, green: 0.58, blue: 0.10, alpha: 1)
+    private static let codexLine  = NSColor(srgbRed: 0.10, green: 0.86, blue: 1.00, alpha: 1)
+    private func bandFillColor(_ p: Provider) -> NSColor {
+        p == .claude ? AppDelegate.claudeBandFill : AppDelegate.codexBandFill
+    }
+    // "In use" line: a provider whose usage rose within `activeWindow` gets a flowing line
+    // along the bottom of its weekly band. The collectors run every 60s, so a few minutes covers a pause.
+    private var lastActive: [Provider: Date] = [:]
+    private let activeWindow: TimeInterval = 5 * 60
+    private var shimmerTimer: Timer?
+    private let shimmerPeriod: TimeInterval = 2.0   // one pass of the gap at 1x
+    private let shimmerFPS: Double = 60             // matches a 60 Hz display; more is never shown
+    // Faster usage growth sweeps faster. Each provider keeps its own clock, advanced by
+    // dt × speed every tick, so a change in speed never makes the sheen jump.
+    private var paceSamples: [Provider: [HistoryPoint]] = [:]   // recent readings, for the slope
+    private var shimmerSpeedNow: [Provider: Double] = [:]
+    private var shimmerClock: [Provider: Double] = [:]
+    private var lastShimmerTick: TimeInterval?
     // The inline hourglass shares the line with text instead of owning the image slot, so it
     // is drawn smaller — two providers plus two icons is a lot of menu bar width.
     private let inlineHourglassScale: CGFloat = 0.78
@@ -69,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Which providers reach the menu bar, and how the trend chart(s) are drawn.
     private var barMode = BarMode(rawValue: UserDefaults.standard.string(forKey: "barMode") ?? "") ?? .both
     private var chartMode = ChartMode(rawValue: UserDefaults.standard.string(forKey: "chartMode") ?? "") ?? .stacked
+    private var panelStyle = PanelStyle(rawValue: UserDefaults.standard.string(forKey: "panelStyle") ?? "") ?? .bars
     // While the menu is open the status button is highlighted; drop explicit colors then so
     // the text inverts properly on the blue highlight.
     private var menuOpen = false
@@ -88,6 +121,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if alertsEnabled { requestNotificationAuth() }
         history = loadHistory(historyURL) ?? history
         codexHistory = loadHistory(codexHistoryURL) ?? codexHistory
+        weeklyHistory = loadHistory(weeklyHistoryURL, monotonic: false) ?? weeklyHistory
+        codexWeeklyHistory = loadHistory(codexWeeklyHistoryURL, monotonic: false) ?? codexWeeklyHistory
+        seedActivityFromHistory()
         // Prevent App Nap from suspending our refresh timer while the Mac is awake
         // (idle system sleep is still allowed — we don't keep the Mac awake).
         napActivity = ProcessInfo.processInfo.beginActivity(
@@ -110,10 +146,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Read a persisted trend history, dropping anything corrupt. Returns nil when the file is
     /// missing or unreadable, so the caller keeps its in-memory value.
-    private func loadHistory(_ url: URL) -> SessionHistory? {
+    /// A weekly history is loaded as recorded (`monotonic: false`): usage really ages out there.
+    private func loadHistory(_ url: URL, monotonic: Bool = true) -> SessionHistory? {
         guard let d = try? Data(contentsOf: url),
               var h = try? JSONDecoder().decode(SessionHistory.self, from: d) else { return nil }
         h.points = h.points.filter { $0.pct >= 0 && $0.pct <= 100 && $0.t.isFinite && $0.t > 0 }
+        guard monotonic else { return h }
         var mx = 0   // make older raw-valued history cumulative so the line reads monotonic
         h.points = h.points.map { mx = max(mx, $0.pct); return HistoryPoint(t: $0.t, pct: mx) }
         return h
@@ -153,7 +191,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let fresh = load(jsonURL), shouldAdopt(newEpoch: fresh.sessionEpoch, lastEpoch: lastGood?.sessionEpoch) {
             lastGood = fresh
         }
-        if let fresh = load(codexJSONURL), shouldAdopt(newEpoch: fresh.sessionEpoch, lastEpoch: codexLastGood?.sessionEpoch) {
+        if let fresh = load(codexJSONURL),
+           shouldAdopt(newEpoch: fresh.sessionEpoch, lastEpoch: codexLastGood?.sessionEpoch,
+                       newAccount: fresh.account, lastAccount: codexLastGood?.account) {
+            // A different account's trend has nothing to do with the old one's: start over.
+            if isAccountSwitch(newAccount: fresh.account, lastAccount: codexLastGood?.account) {
+                codexHistory = SessionHistory(windowEpoch: nil, points: [])
+                if let d = try? JSONEncoder().encode(codexHistory) { try? d.write(to: codexHistoryURL) }
+                codexWeeklyHistory = SessionHistory(windowEpoch: nil, points: [])
+                if let d = try? JSONEncoder().encode(codexWeeklyHistory) { try? d.write(to: codexWeeklyHistoryURL) }
+            }
             codexLastGood = fresh
         }
         let shown = shownProviders()
@@ -210,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if animationsEnabled && currentRender().icon == .spinner { startSpinner() } else { stopSpinner() }
         if changed { pulse() }
+        updateShimmer()
         // Never fast-poll on untrusted data: those conditions would latch and hammer the
         // collectors.
         if needFastPoll { startResetPolling() } else { stopResetPolling() }
@@ -223,8 +271,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let changed = (prevSession[p] != nil && prevSession[p] != u.sessionPct)
                    || (prevWeekly[p] != nil && prevWeekly[p] != u.weeklyPct)
         let old = prevSessionEpoch[p]
+        // Rising usage means the provider is being used right now; a drop is a reset.
+        if let a = prevSession[p], let b = u.sessionPct, b > a { lastActive[p] = Date() }
+        if let a = prevWeekly[p], let b = u.weeklyPct, b > a { lastActive[p] = Date() }
         prevSession[p] = u.sessionPct
         prevWeekly[p] = u.weeklyPct
+        // Usage slope → shimmer speed. The session window when metered, else the weekly one.
+        let now = Date().timeIntervalSince1970
+        if let pct = u.sessionPct ?? u.weeklyPct {
+            let window = u.sessionPct != nil ? sessionWindowSeconds(u) : weeklyWindowSeconds(u)
+            var pts = (paceSamples[p] ?? []).filter { now - $0.t <= usagePaceLookback && $0.pct <= pct }
+            pts.append(HistoryPoint(t: now, pct: pct))
+            paceSamples[p] = pts
+            shimmerSpeedNow[p] = shimmerSpeed(pace: usagePace(pts, windowSeconds: window))
+        }
         prevSessionEpoch[p] = u.sessionEpoch
         var reset: Double?
         if let ne = u.sessionEpoch, let oe = old, ne - oe > 3 * 3600 { reset = ne }
@@ -243,6 +303,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if h.points.count != beforeCount || h.windowEpoch != beforeWindow {
             if let d = try? JSONEncoder().encode(h) { try? d.write(to: url) }
         }
+
+        // The weekly window, when the plan meters one alongside the session.
+        guard u.weeklyPct != nil else { return }
+        let wurl = (p == .claude) ? weeklyHistoryURL : codexWeeklyHistoryURL
+        var w = (p == .claude) ? weeklyHistory : codexWeeklyHistory
+        let wCount = w.points.count, wWindow = w.windowEpoch
+        w = updatedHistory(w, sessionEpoch: u.weeklyEpoch, pct: u.weeklyPct,
+                           now: Date().timeIntervalSince1970,
+                           windowSeconds: weeklyWindowSeconds(u), newWindowJump: 86400)
+        if p == .claude { weeklyHistory = w } else { codexWeeklyHistory = w }
+        if w.points.count != wCount || w.windowEpoch != wWindow {
+            if let d = try? JSONEncoder().encode(w) { try? d.write(to: wurl) }
+        }
+    }
+
+    private func weeklyWindowSeconds(_ u: Usage) -> Double {
+        guard let m = u.weeklyWindowMins, m > 0 else { return 7 * 86400 }
+        return Double(m) * 60
+    }
+
+    /// The session and weekly pace bars for one provider, in row order.
+    private func paceBars(_ p: Provider, _ u: Usage, rows: [DetailRow]) -> [PaceBar] {
+        let now = Date().timeIntervalSince1970
+        var out: [PaceBar] = []
+        let sh = (p == .claude) ? history : codexHistory
+        let sd = chartDomain(resetEpoch: u.sessionEpoch ?? sh.windowEpoch,
+                             windowSeconds: sessionWindowSeconds(u), now: now)
+        if let b = paceBar(label: windowLabel(minutes: u.sessionWindowMins), pct: u.sessionPct,
+                           points: sh.points, domain: sd, trailing: rows.first?.trailing ?? "", now: now) {
+            out.append(b)
+        }
+        if u.weeklyPct != nil {
+            let wh = (p == .claude) ? weeklyHistory : codexWeeklyHistory
+            let wd = chartDomain(resetEpoch: u.weeklyEpoch, windowSeconds: weeklyWindowSeconds(u), now: now)
+            if let b = paceBar(label: p == .claude ? "Weekly" : secondWindowLabel(u), pct: u.weeklyPct,
+                               points: wh.points, domain: wd,
+                               trailing: rows.count > 1 ? rows[1].trailing : "", now: now) {
+                out.append(b)
+            }
+        }
+        return out
     }
 
     /// Spoken status for VoiceOver: every provider on screen, then any freshness warning.
@@ -285,7 +386,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .spinner:
             button.imagePosition = .imageTrailing   // the spinner timer drives the rotating icon
         }
-        setSegments(render.segments)
+        setSegments(render.segments, bands: render.bands)
+    }
+
+    /// A restart forgets which providers were in use, and only a rise seen after it would bring
+    /// the "in use" line back. The saved session trend already records the recent readings, so
+    /// recover from it: the last rise within `activeWindow`, and the samples behind the slope.
+    private func seedActivityFromHistory() {
+        let now = Date().timeIntervalSince1970
+        for (p, h) in [(Provider.claude, history), (.codex, codexHistory)] {
+            let recent = h.points.filter { now - $0.t <= usagePaceLookback }
+            if !recent.isEmpty { paceSamples[p] = recent }
+            if let rise = activityRiseTime(h.points, now: now, within: activeWindow) {
+                lastActive[p] = Date(timeIntervalSince1970: rise)
+            }
+        }
+    }
+
+    private func isActive(_ p: Provider) -> Bool {
+        guard let t = lastActive[p] else { return false }
+        return Date().timeIntervalSince(t) < activeWindow
+    }
+
+
+    /// Run the shimmer timer only while an active provider has a band on the bar.
+    private func updateShimmer() {
+        let want = animationsEnabled && currentRender().bands.contains { isActive($0.provider) }
+        if want && shimmerTimer == nil {
+            let t = Timer.scheduledTimer(withTimeInterval: 1.0 / shimmerFPS, repeats: true) { [weak self] _ in
+                guard let self = self else { return }
+                let now = Date().timeIntervalSinceReferenceDate
+                let dt = min(0.1, now - (self.lastShimmerTick ?? now))
+                self.lastShimmerTick = now
+                for p in [Provider.claude, .codex] {
+                    self.shimmerClock[p, default: 0] += dt * (self.shimmerSpeedNow[p] ?? 1)
+                }
+                let r = self.currentRender()
+                if !self.animationsEnabled || !r.bands.contains(where: { self.isActive($0.provider) }) {
+                    self.shimmerTimer?.invalidate(); self.shimmerTimer = nil; self.lastShimmerTick = nil
+                }
+                self.setSegments(r.segments, bands: r.bands)
+            }
+            t.tolerance = 0
+            RunLoop.main.add(t, forMode: .common)
+            shimmerTimer = t
+        } else if !want, let t = shimmerTimer {
+            t.invalidate(); shimmerTimer = nil; lastShimmerTick = nil
+            updateStatusItem()
+        }
+    }
+
+    /// Position (0...1) of the gap running through the "in use" line. It loops without a
+    /// rest; the clock runs `speed`× faster as usage climbs faster.
+    private func shimmerPhase(_ p: Provider) -> CGFloat? {
+        guard shimmerTimer != nil else { return nil }
+        let t = (shimmerClock[p] ?? 0).truncatingRemainder(dividingBy: shimmerPeriod)
+        return CGFloat(t / shimmerPeriod)
     }
 
     // Spinner: smoothly rotate the hourglass icon while resetting (fixed-size square canvas,
@@ -427,91 +583,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Build the menu bar title from the rendered segments. A segment carrying an hourglass is
     // drawn as an inline image instead of its text: the status item has one image slot, so
     // embedding the icon in the title is the only way two providers can each show one.
-    private func setSegments(_ segments: [Seg]) {
+    private func setSegments(_ segments: [Seg], bands: [WeeklyBand] = []) {
         guard let button = statusItem.button else { return }
         let font = NSFont.menuBarFont(ofSize: 0)
         let result = NSMutableAttributedString()
-        for seg in segments {
-            if let hg = seg.hourglass {
-                // Nothing tints an inline image, so pick the colour here: white while the menu
-                // highlight is up, the normal label colour otherwise. Deliberately neutral —
-                // the time text next to it carries the warn/critical colour, exactly as the
-                // image-slot hourglass did.
-                let ink: NSColor = menuOpen ? .selectedMenuItemTextColor : .labelColor
-                let img = hourglassImage(remaining: hg.remaining, windowHours: hg.windowHours,
-                                         tint: ink, size: inlineHourglassScale)
+        var i = 0
+        while i < segments.count {
+            // A provider's run with a weekly band is drawn as one image: the bar with its
+            // figures on top, inverse-coloured where the bar is filled.
+            if let band = bands.first(where: { $0.range.lowerBound == i && $0.range.upperBound <= segments.count }) {
+                let run = segments[band.range]
+                let normal = NSMutableAttributedString(), inverted = NSMutableAttributedString()
+                for seg in run {
+                    normal.append(styledRun(seg, font: font, override: nil, defaultInk: .labelColor))
+                    // The fill is deep and nearly opaque, so every run over it is drawn white.
+                    inverted.append(styledRun(seg, font: font, override: AppDelegate.bandInverseInk))
+                }
+                let drawn = weeklyBandImage(normal: normal, inverted: inverted, font: font,
+                                            fill: bandFillColor(band.provider),
+                                            inverseInk: AppDelegate.bandInverseInk,
+                                            fraction: band.fraction,
+                                            shimmer: isActive(band.provider) ? shimmerPhase(band.provider) : nil,
+                                            shimmerColor: band.provider == .claude ? AppDelegate.claudeLine : AppDelegate.codexLine,
+                                            elapsed: band.elapsed)
                 let att = NSTextAttachment()
-                att.image = img
-                // Centre the glyph on the cap-height box so it sits like a character.
-                att.bounds = NSRect(x: 0, y: (font.capHeight - img.size.height) / 2,
-                                    width: img.size.width, height: img.size.height)
-                result.append(NSAttributedString(string: " "))   // keep the space the ⏳ text had
+                att.image = drawn.image
+                att.bounds = NSRect(x: 0, y: drawn.baselineOffset,
+                                    width: drawn.image.size.width, height: drawn.image.size.height)
                 result.append(NSAttributedString(attachment: att))
+                i = band.range.upperBound
                 continue
             }
-            var attrs: [NSAttributedString.Key: Any] = [.font: font]
-            // While the menu is open, let the system color the (highlighted) text.
-            if let c = seg.brand.map(providerColor) ?? nsColor(seg.level), !menuOpen {
-                attrs[.foregroundColor] = c
-            }
-            result.append(NSAttributedString(string: seg.text, attributes: attrs))
+            result.append(styledRun(segments[i], font: font, override: nil))
+            i += 1
         }
         button.attributedTitle = result
+    }
+
+    /// One segment as attributed text. A segment carrying an hourglass is drawn as an inline
+    /// image instead of its text: the status item has one image slot, so embedding the icon in
+    /// the title is the only way two providers can each show one. `override` forces a single
+    /// colour on text and icon (used for text over a filled weekly band).
+    private func styledRun(_ seg: Seg, font: NSFont, override: NSColor?,
+                           defaultInk: NSColor? = nil) -> NSAttributedString {
+        if let hg = seg.hourglass {
+            // Nothing tints an inline image, so pick the colour here: white while the menu
+            // highlight is up, the normal label colour otherwise. Deliberately neutral —
+            // the time text next to it carries the warn/critical colour, exactly as the
+            // image-slot hourglass did.
+            let ink: NSColor = override ?? (menuOpen ? .selectedMenuItemTextColor : .labelColor)
+            let img = hourglassImage(remaining: hg.remaining, windowHours: hg.windowHours,
+                                     tint: ink, size: inlineHourglassScale)
+            let att = NSTextAttachment()
+            att.image = img
+            // Centre the glyph on the cap-height box so it sits like a character.
+            att.bounds = NSRect(x: 0, y: (font.capHeight - img.size.height) / 2,
+                                width: img.size.width, height: img.size.height)
+            let out = NSMutableAttributedString(string: " ", attributes: [.font: font])  // keep the space the ⏳ text had
+            out.append(NSAttributedString(attachment: att))
+            return out
+        }
+        var attrs: [NSAttributedString.Key: Any] = [.font: font]
+        if let o = override {
+            attrs[.foregroundColor] = o
+        } else if let c = seg.brand.map(providerColor) ?? nsColor(seg.level), !menuOpen {
+            // While the menu is open, let the system color the (highlighted) text.
+            attrs[.foregroundColor] = c
+        } else if let d = defaultInk {
+            // Drawn into an image, where nothing supplies the button's default label colour.
+            attrs[.foregroundColor] = d
+        }
+        return NSAttributedString(string: seg.text, attributes: attrs)
     }
 
     private func rebuildMenu() {
         guard let menu = statusItem.menu else { return }
         menu.removeAllItems()
-        func info(_ title: String) {
-            let it = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            it.isEnabled = false
-            menu.addItem(it)
-        }
-        // A provider name above its own readings — only worth the row when there are two
-        // providers to tell apart.
-        func header(_ title: String) {
-            let it = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            it.isEnabled = false
-            it.attributedTitle = NSAttributedString(string: title, attributes: [
-                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold),
-                .foregroundColor: NSColor.secondaryLabelColor])
-            menu.addItem(it)
-        }
         let codex = codexUsage()
         let dual = codex != nil
 
-        addCharts(to: menu)
-
-        if let u = lastGood {
-            if dual { header("CLAUDE") }
-            if isLoggedOut(u) {
-                // Signed out: lead with the fix. Showing live-looking figures here would be a
-                // lie — report the last measured ones as history instead.
-                info("⚠️ Claude Code is signed out — usage tracking is paused")
-                add(menu, "Sign in to Claude…", #selector(signIn), key: "")
-                menu.addItem(.separator())
-                let s = u.sessionPct.map { "\($0)%" } ?? "?"
-                let w = u.weeklyPct.map { "\($0)%" } ?? "?"
-                info("Last measured: session \(s) · weekly \(w)")
-                info("Measured at: \(u.collectedAt ?? "?")")
-            } else {
-                if let err = u.error { info("⚠️ Last update failed: \(err) (showing last good values)") }
-                for line in detailLines(.claude, u) { info(line) }
-            }
-        } else {
-            info("No data (daemon not running?)")
-        }
-        if let x = codex {
-            header("CODEX")
-            if let err = x.error { info("⚠️ Last update failed: \(err) (showing last good values)") }
-            for line in detailLines(.codex, x) { info(line) }
+        addPanels(to: menu)
+        // Signing in is an action, not a reading, so it stays a real (clickable) menu item.
+        if let u = lastGood, isLoggedOut(u) {
+            add(menu, "Sign in to Claude…", #selector(signIn), key: "")
         }
         menu.addItem(.separator())
-        if dual {
-            info("Updated: Claude \(lastGood?.collectedAt ?? "?") · Codex \(codex?.collectedAt ?? "?")")
-        } else if let u = lastGood, !isLoggedOut(u) {
-            info("Updated: \(u.collectedAt ?? "?")")
-        }
         add(menu, "Refresh now", #selector(refreshNow), key: "r")
         add(menu, "Copy status", #selector(copyStatus), key: "")
         if dual {
@@ -547,7 +703,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // How the trend chart is drawn. The two-provider layouts are offered only when there
         // is a second provider to draw.
+        let styleItem = NSMenuItem(title: "Panel style", action: nil, keyEquivalent: "")
+        let styleSub = NSMenu()
+        for st in PanelStyle.allCases {
+            let it = NSMenuItem(title: st.title, action: #selector(setPanelStyleOption(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = st.rawValue
+            it.state = (panelStyle == st) ? .on : .off
+            styleSub.addItem(it)
+        }
+        styleItem.submenu = styleSub
+        menu.addItem(styleItem)
+        // The chart layout options mean nothing while the panels show bars only.
         let chartItem = NSMenuItem(title: "Trend chart", action: nil, keyEquivalent: "")
+        chartItem.isHidden = panelStyle == .bars
         let chartSub = NSMenu()
         // With one provider the two-provider layouts all reduce to the same picture, so only
         // "Claude only" and "Off" are listed — and any non-off mode reads as "Claude only".
@@ -590,11 +759,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let h = (p == .claude) ? history : codexHistory
         guard h.points.count >= 2 else { return nil }
         let u = (p == .claude) ? lastGood : codexLastGood
-        let end = h.windowEpoch ?? 0                        // session end (reset time)
+        let domain = chartDomain(resetEpoch: h.windowEpoch, windowSeconds: sessionWindowSeconds(u),
+                                 now: Date().timeIntervalSince1970)
         return ChartSeries(points: h.points,
-                           windowStart: end - sessionWindowSeconds(u), windowEnd: end,
+                           windowStart: domain.start, windowEnd: domain.end,
                            color: providerColor(p),
-                           label: p.title)
+                           label: p.title,
+                           anchoredToNow: domain.anchoredToNow)
     }
 
     /// Providers to chart right now: the mode's choice, minus a signed-out Claude (recording
@@ -606,32 +777,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return provs.compactMap { p in seriesFor(p).map { (p, $0) } }
     }
 
-    // Session usage trend chart(s) for this window, at the top of the dropdown.
-    private func addCharts(to menu: NSMenu) {
-        let items = chartable()
-        guard !items.isEmpty else { return }
-        let header = NSMenuItem(title: "Session trend (this window)", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-        let click: () -> Void = { [weak self] in self?.showLargeChart() }
-        if chartMode == .overlay && items.count > 1 {
-            let it = NSMenuItem()
-            it.view = SparkChartView(series: items.map { $0.1 },
-                                     frame: NSRect(x: 0, y: 0, width: 240, height: 96), onClick: click)
-            menu.addItem(it)
-        } else {
-            // Stacked: one chart per provider, each labeled inside its own plot. A lone chart
-            // needs no label at all.
-            for (p, series) in items {
-                let it = NSMenuItem()
-                it.view = SparkChartView(series: [series], title: items.count > 1 ? p.title : nil,
-                                         frame: NSRect(x: 0, y: 0, width: 240, height: items.count > 1 ? 96 : 82),
-                                         onClick: click)
-                menu.addItem(it)
+    // The readings, as one panel per provider side by side. A menu stacks its items
+    // vertically, so anything that has to sit in a row is a single item with a custom view.
+    private func addPanels(to menu: NSMenu) {
+        let charted = panelStyle == .bars ? [] : chartable()
+        // Overlaying needs a shared x-axis, so it only holds while the providers measure
+        // windows of the same length. A 5-hour window against a weekly one would squeeze the
+        // short series into the first few percent of the plot, so those fall back to a chart
+        // each, where both axes stay true.
+        let comparable = charted.count > 1 && {
+            let lengths = charted.map { $0.1.windowLength }
+            guard let lo = lengths.min(), let hi = lengths.max(), lo > 0 else { return false }
+            // One axis has to mean one thing: same window length, and both counting from the
+            // same place (a reset boundary, or the present).
+            let anchors = Set(charted.map { $0.1.anchoredToNow })
+            return hi / lo <= 1.1 && anchors.count == 1
+        }()
+        let overlay = chartMode == .overlay && comparable
+        var panels: [UsagePanelView.Panel] = []
+        for (p, u) in shownProviders() {
+            let out = isLoggedOut(u)
+            var note: String?
+            if out {
+                note = "⚠️ Signed out — tracking paused"
+            } else if let err = u.error {
+                note = "⚠️ Last update failed: \(err)"
             }
+            var rows = detailRows(p, u)
+            var bars: [PaceBar] = []
+            // Bars replace the Session / Weekly rows they restate. A signed-out reading keeps
+            // its rows: those say "last measured", and a bar would imply a live pace.
+            if panelStyle != .chart, !out {
+                bars = paceBars(p, u, rows: rows)
+                rows.removeFirst(min(bars.count, rows.count))
+            }
+            panels.append(UsagePanelView.Panel(
+                title: p.title,
+                color: providerColor(p),
+                rows: rows,
+                note: note,
+                noteIsWarning: true,
+                updated: updatedClock(u.collectedAt),
+                series: overlay ? nil : charted.first { $0.0 == p }?.1,
+                bars: bars))
         }
-        add(menu, "Enlarge graph", #selector(showLargeChart), key: "")
-        menu.addItem(.separator())
+        guard !panels.isEmpty else {
+            let it = NSMenuItem(title: "No data (daemon not running?)", action: nil, keyEquivalent: "")
+            it.isEnabled = false
+            menu.addItem(it)
+            return
+        }
+        let item = NSMenuItem()
+        item.view = UsagePanelView(panels: panels,
+                                   sharedSeries: overlay ? charted.map { $0.1 } : [],
+                                   onChartClick: { [weak self] in self?.showLargeChart() })
+        menu.addItem(item)
+        if panelStyle != .bars, !chartable().isEmpty { add(menu, "Enlarge graph", #selector(showLargeChart), key: "") }
     }
 
     private func add(_ menu: NSMenu, _ title: String, _ sel: Selector, key: String) {
@@ -752,6 +953,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let raw = sender.representedObject as? String, let m = ChartMode(rawValue: raw) else { return }
         chartMode = m
         UserDefaults.standard.set(raw, forKey: "chartMode")
+        rebuildMenu()
+    }
+    @objc private func setPanelStyleOption(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let st = PanelStyle(rawValue: raw) else { return }
+        panelStyle = st
+        UserDefaults.standard.set(raw, forKey: "panelStyle")
         rebuildMenu()
     }
     @objc private func openAbout() {

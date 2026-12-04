@@ -9,15 +9,19 @@ struct ChartSeries {
     let windowEnd: Double
     let color: NSColor
     let label: String
+    /// True when the domain ends at the present rather than at a reset boundary — a rolling
+    /// limit whose reset slides forward (see `chartDomain`). The axis then reads as time ago.
+    var anchoredToNow: Bool = false
 
     var windowKnown: Bool { windowEnd > windowStart && windowStart > 0 }
     var windowLength: Double { windowKnown ? windowEnd - windowStart : 5 * 3600 }
 }
 
-// A cumulative usage chart for the current session. Used small (top of the dropdown) and
+// A cumulative usage chart for the current window. Used small (top of the dropdown) and
 // large (the enlarge window), with one series or two overlaid. Both axes are fixed so the
-// shape is comparable between sessions and between providers: x is the session window
-// labeled 0h…5h from the start, y is the full 0…100% budget with solid gridlines every 25%.
+// shape is comparable between windows and between providers: x spans the measured window —
+// labeled in hours for a short one and in days for a week-long one — and y is the full
+// 0…100% budget with solid gridlines every 25%.
 // Each line covers only actually-measured samples (unmeasured parts stay blank).
 // Fonts/strokes scale with the view height.
 final class SparkChartView: NSView {
@@ -26,12 +30,15 @@ final class SparkChartView: NSView {
     private let onClick: (() -> Void)?
     private let domainSpan: Double   // seconds across the x-axis (the longest window shown)
     private let knownWindow: Bool    // false when a domain had to be inferred from samples
+    private let anchoredToNow: Bool  // domain ends at the present, not at a reset boundary
 
     init(series: [ChartSeries], title: String? = nil, frame: NSRect, onClick: (() -> Void)? = nil) {
         self.series = series
         self.title = title
         self.onClick = onClick
         self.knownWindow = !series.isEmpty && series.allSatisfy { $0.windowKnown }
+        // Mixed anchoring cannot share one axis; the app only ever overlays series that agree.
+        self.anchoredToNow = !series.isEmpty && series.allSatisfy { $0.anchoredToNow }
         // Both providers run a 5-hour window today. Taking the longest keeps the axis honest
         // if that ever differs: the shorter series simply stops before the right edge.
         self.domainSpan = max(series.map { $0.windowLength }.max() ?? 5 * 3600, 1)
@@ -99,16 +106,18 @@ final class SparkChartView: NSView {
             ns.draw(at: NSPoint(x: bounds.minX + 2, y: gy - h / 2), withAttributes: small)
         }
 
-        // dotted hourly gridlines from the session start: 0h, 1h, 2h …
-        let hours = max(1, Int((domainSpan / 3600).rounded()))
-        for k in 0 ... hours {
-            let gx = plot.minX + plot.width * CGFloat(min(Double(k) * 3600 / domainSpan, 1))
+        // dotted gridlines from the window start, spaced so a 5-hour window reads 0h…5h and a
+        // weekly one reads 0d…7d instead of 168 hourly lines.
+        let ticks = axisTicks(spanSeconds: domainSpan)
+        for k in 0 ... ticks.count {
+            let gx = plot.minX + plot.width * CGFloat(min(Double(k) * ticks.step / domainSpan, 1))
             let grid = NSBezierPath()
             grid.move(to: NSPoint(x: gx, y: plot.minY)); grid.line(to: NSPoint(x: gx, y: plot.maxY))
             grid.lineWidth = 0.75 * sc
             grid.setLineDash([1.5 * sc, 2.5 * sc], count: 2, phase: 0)
             NSColor.separatorColor.setStroke(); grid.stroke()
-            let ns = "\(k)h" as NSString
+            let ns = (anchoredToNow ? axisTickLabelAgo(k, ticks, span: domainSpan)
+                                     : axisTickLabel(k, ticks)) as NSString
             let w = ns.size(withAttributes: tiny).width
             ns.draw(at: NSPoint(x: min(max(gx - w / 2, plot.minX - 6 * sc), plot.maxX - w + 4 * sc), y: bounds.minY + 3 * sc), withAttributes: tiny)
         }
@@ -118,12 +127,13 @@ final class SparkChartView: NSView {
         base.move(to: NSPoint(x: plot.minX, y: plot.minY)); base.line(to: NSPoint(x: plot.maxX, y: plot.minY))
         base.lineWidth = 1 * sc; base.stroke()
 
-        // Pace reference: spending the whole budget evenly over the window, 0% at 0h to 100%
-        // at 5h. Below it, usage is on pace to last the session; above it, the budget runs out
+        // Pace reference: spending the whole budget evenly over the window, 0% at the start to
+        // 100% at the reset. Below it, usage is on pace to last the session; above it, the budget runs out
         // early. Only drawn when the real windows are known — against a sample-inferred domain
-        // the slope would be meaningless. Dashed grey, and drawn under the data lines (which
-        // stay the subject).
-        if knownWindow {
+        // the slope would be meaningless, and against a rolling limit there is no reset to climb
+        // towards: steady use reads as a flat line there, not a diagonal. Dashed grey, and drawn
+        // under the data lines (which stay the subject).
+        if knownWindow, !anchoredToNow {
             let pace = NSBezierPath()
             pace.move(to: NSPoint(x: plot.minX, y: y(0))); pace.line(to: NSPoint(x: plot.maxX, y: y(100)))
             pace.lineWidth = 1 * sc
