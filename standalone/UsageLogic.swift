@@ -145,7 +145,9 @@ struct SessionHistory: Equatable, Codable {
 }
 
 /// Append a sample to the session history, resetting it when a new session window begins.
-///   - a new window (reset time jumps > 1h forward) clears the points
+///   - a new window (reset time jumps > 1h forward) clears the points, and so does a window
+///     whose reset time has passed (a stale reading, or one with no reset time yet)
+///   - once a window's reset time stops sliding, samples from before its start are dropped
 ///   - samples are throttled to ~one per `minInterval` seconds, but never faster than the
 ///     window needs: a 7-day window sampled every 50 s would fill `historyTargetSamples` in
 ///     eight hours and the chart would show only the tail of the window
@@ -157,10 +159,29 @@ func updatedHistory(_ h: SessionHistory, sessionEpoch: Double?, pct: Int?, now: 
                     windowSeconds: Double = 5 * 3600, minInterval: Double = 50, maxPoints: Int = 600,
                     newWindowJump: Double = 3600) -> SessionHistory {
     var out = h
+    if let se = sessionEpoch, se <= now - windowEndGraceSeconds {
+        // A reset time already in the past names a window that is over: a reading still
+        // carrying it is a stale one from that window. Close the window and record nothing,
+        // so its peak does not open the next window's line.
+        if out.windowEpoch != nil || !out.points.isEmpty { out = SessionHistory(windowEpoch: nil, points: []) }
+        return out
+    }
     if let se = sessionEpoch {
         let isNew = (out.windowEpoch == nil) || (se - out.windowEpoch! > newWindowJump)  // new window (reset)
         out.windowEpoch = se
         if isNew { out.points = [] }   // wipe on reset; record only what we actually measure
+        // An idle window has no fixed reset yet: it slides with the clock, a full window away
+        // (Codex reports one before first use). Once it holds still the window has started,
+        // and readings from before its start belong to the idle stretch, not to this window.
+        if se - now < windowSeconds - rollingWindowToleranceSeconds {
+            let start = se - windowSeconds - rollingWindowToleranceSeconds
+            out.points.removeAll { $0.t < start }
+        }
+    } else if let we = out.windowEpoch, now > we + windowEndGraceSeconds {
+        // The recorded window has ended and no new reset time is reported yet (right after a
+        // reset /usage says "0% used" with no reset time). Start over, or the running peak
+        // of the old window would be held into the new one.
+        out = SessionHistory(windowEpoch: nil, points: [])
     }
     guard let p = pct else { return out }
     let interval = max(minInterval, windowSeconds / Double(historyTargetSamples))
@@ -178,6 +199,10 @@ func updatedHistory(_ h: SessionHistory, sessionEpoch: Double?, pct: Int?, now: 
     if out.points.count > maxPoints { out.points.removeFirst(out.points.count - maxPoints) }
     return out
 }
+
+/// How long past its reset time a window still counts as current. Claude's reset times are
+/// parsed from minute-resolution text, so they can be up to a minute early.
+let windowEndGraceSeconds: Double = 60
 
 /// Longest window over which a usage dip is treated as noise rather than as real roll-off.
 /// Claude's 5-hour session sits well inside it; a weekly limit does not.

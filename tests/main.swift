@@ -167,11 +167,12 @@ check(hh.points.count == 3 && hh.points.last?.pct == 7, "history: drift keeps po
 hh = updatedHistory(hh, sessionEpoch: b + 10 * 3600, pct: 1, now: b + 180)
 check(hh.windowEpoch == b + 10 * 3600 && hh.points.count == 1, "history: new window resets points")
 check(updatedHistory(hh, sessionEpoch: b + 10 * 3600, pct: nil, now: b + 300).points.count == 1, "history: nil pct → no point")
-var hm = SessionHistory(windowEpoch: b, points: [])
-hm = updatedHistory(hm, sessionEpoch: b, pct: 30, now: b)
-hm = updatedHistory(hm, sessionEpoch: b, pct: 12, now: b + 60)
+let bm = b + 4 * 3600   // a fixed reset an hour into the window
+var hm = SessionHistory(windowEpoch: bm, points: [])
+hm = updatedHistory(hm, sessionEpoch: bm, pct: 30, now: b)
+hm = updatedHistory(hm, sessionEpoch: bm, pct: 12, now: b + 60)
 check(hm.points.last?.pct == 30, "history: cumulative — dip held at running max")
-hm = updatedHistory(hm, sessionEpoch: b, pct: 41, now: b + 120)
+hm = updatedHistory(hm, sessionEpoch: bm, pct: 41, now: b + 120)
 check(hm.points.last?.pct == 41, "history: cumulative — rises to new peak")
 // reset wipes all old data (no carryover into the new window)
 var hp = SessionHistory(windowEpoch: b, points: [HistoryPoint(t: b - 3600, pct: 99)])
@@ -182,8 +183,30 @@ var hg = SessionHistory(windowEpoch: b, points: [HistoryPoint(t: b - 6 * 3600, p
 hg = updatedHistory(hg, sessionEpoch: b, pct: 10, now: b)
 check(!hg.points.contains { $0.t < b - 5 * 3600 - 600 }, "history: prunes points older than the window")
 var hc = SessionHistory(windowEpoch: b, points: [])
-for i in 0 ..< 10 { hc = updatedHistory(hc, sessionEpoch: b, pct: i, now: b + Double(i) * 100, minInterval: 50, maxPoints: 5) }
+for i in 0 ..< 10 { hc = updatedHistory(hc, sessionEpoch: b + 5 * 3600, pct: i, now: b + Double(i) * 100, minInterval: 50, maxPoints: 5) }
 check(hc.points.count == 5, "history: capped to maxPoints")
+// After a reset with no reset time yet, the old window's peak is not carried into the new one
+var hz = SessionHistory(windowEpoch: b, points: [HistoryPoint(t: b - 600, pct: 80), HistoryPoint(t: b - 60, pct: 85)])
+hz = updatedHistory(hz, sessionEpoch: nil, pct: 0, now: b + 120)
+check(hz.windowEpoch == nil && hz.points == [HistoryPoint(t: b + 120, pct: 0)], "history: elapsed window, no reset time → starts over at 0")
+hz = updatedHistory(hz, sessionEpoch: b + 120 + 5 * 3600, pct: 1, now: b + 180)
+check(hz.windowEpoch == b + 120 + 5 * 3600 && hz.points.map(\.pct) == [1], "history: new reset time after the gap opens a clean window")
+// No reset time mid-window (a glitch) keeps the points
+var hn = SessionHistory(windowEpoch: b, points: [HistoryPoint(t: b - 600, pct: 40)])
+hn = updatedHistory(hn, sessionEpoch: nil, pct: 41, now: b - 60)
+check(hn.windowEpoch == b && hn.points.count == 2, "history: missing reset time mid-window keeps the window")
+// A stale reading still carrying the elapsed reset time closes the window and adds nothing
+var hs = SessionHistory(windowEpoch: b, points: [HistoryPoint(t: b - 600, pct: 90)])
+hs = updatedHistory(hs, sessionEpoch: b, pct: 90, now: b + 120)
+check(hs.windowEpoch == nil && hs.points.isEmpty, "history: elapsed reset time → window closed, nothing recorded")
+// An idle window slides with the clock; once it holds still, idle samples before its start go
+var hi = SessionHistory(windowEpoch: nil, points: [])
+for i in 0 ..< 40 { let t = b + Double(i) * 60; hi = updatedHistory(hi, sessionEpoch: t + 5 * 3600, pct: 0, now: t) }
+check(hi.points.count == 40, "history: sliding idle window keeps its samples")
+let started = b + 39 * 60 + 5 * 3600
+hi = updatedHistory(hi, sessionEpoch: started, pct: 1, now: b + 39 * 60 + 11 * 60 + 600 + 60)
+check(hi.points.allSatisfy { $0.t >= started - 5 * 3600 - rollingWindowToleranceSeconds }, "history: idle samples before a held window's start are dropped")
+check(hi.points.last?.pct == 1, "history: the held window keeps recording")
 
 
 // MARK: Codex reading — the collector writes the same key names, plus its own extras
@@ -444,7 +467,7 @@ for i in 0 ..< 400 {   // one reading a minute for ~6.6 hours of a weekly window
 check(wk.points.count < 30, "history: a weekly window samples slowly, not once a minute")
 var sh = SessionHistory(windowEpoch: nil, points: [])
 for i in 0 ..< 400 {
-    sh = updatedHistory(sh, sessionEpoch: w0 + 5 * H, pct: i / 10,
+    sh = updatedHistory(sh, sessionEpoch: w0 + Double(i) * 60 + 5 * H, pct: i / 10,   // sliding
                         now: w0 + Double(i) * 60, windowSeconds: 5 * H)
 }
 check(sh.points.count > 300, "history: a 5h window still samples every reading")
