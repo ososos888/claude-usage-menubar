@@ -7,7 +7,7 @@ on:
 
 jobs:
   logic-tests:
-    runs-on: macos-14   # GitHub-hosted macOS runner; Swift/Xcode preinstalled
+    runs-on: macos-latest   # GitHub-hosted macOS runner; Swift/Xcode preinstalled (macos-14 was retired)
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
