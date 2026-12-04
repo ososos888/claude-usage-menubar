@@ -33,10 +33,10 @@ echo "==> Collecting once"
 "$DEST/collect-codex.sh" || true
 
 echo "==> Registering collector daemons (every 1 minute)"
-cp "$HERE/com.user.claude-usage.plist" "$PLIST"
+cp "$HERE/launchd/com.user.claude-usage.plist" "$PLIST"
 launchctl unload "$PLIST" 2>/dev/null || true
 launchctl load  "$PLIST"
-cp "$HERE/com.user.codex-usage.plist" "$CODEX_PLIST"
+cp "$HERE/launchd/com.user.codex-usage.plist" "$CODEX_PLIST"
 launchctl unload "$CODEX_PLIST" 2>/dev/null || true
 launchctl load  "$CODEX_PLIST"
 

@@ -25,11 +25,11 @@ install -m 755 collect-codex.sh "$HOME/.claude-usage/collect-codex.sh"
 for label in com.user.claude-usage com.user.codex-usage; do
   PLIST="$HOME/Library/LaunchAgents/$label.plist"
   if [ ! -f "$PLIST" ] && [ "$label" = "com.user.codex-usage" ]; then
-    cp "$label.plist" "$PLIST"
+    cp "launchd/$label.plist" "$PLIST"
     launchctl load "$PLIST"
     echo "registered the Codex collector daemon"
-  elif [ -f "$PLIST" ] && ! cmp -s "$label.plist" "$PLIST"; then
-    cp "$label.plist" "$PLIST"
+  elif [ -f "$PLIST" ] && ! cmp -s "launchd/$label.plist" "$PLIST"; then
+    cp "launchd/$label.plist" "$PLIST"
     launchctl unload "$PLIST" 2>/dev/null || true
     launchctl load "$PLIST"
     echo "$label reloaded (its schedule changed)"
