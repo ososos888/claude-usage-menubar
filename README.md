@@ -5,14 +5,17 @@
 A tiny native macOS menu bar app that always shows your Claude subscription (Pro/Max/Team) usage — and your OpenAI Codex usage next to it when you're signed in to both. No more opening Settings → Usage every time — see your session/weekly usage and the time left until reset at a glance.
 
 <p align="center">
-  <img src="docs/preview.png" width="560" alt="Menu bar showing 'C 9% ⏳1:26 · X 4% ⏳4:38', each on a weekly-usage band with a small ▼ marking the point in the week and a neon line under Claude, above the open dropdown with Claude and Codex side by side: a trend chart, pace bars and readings for each">
+  <img src="docs/menubar.png" width="366" alt="The two-provider menu bar: 'C 9% ⏳1:26 · X 4% ⏳4:38', Claude's orange weekly band filled to 67% with a neon line underneath, Codex's blue band at 4%, a small ▼ above each">
+</p>
+<p align="center">
+  <img src="docs/dropdown.png" width="440" alt="The dropdown with Claude and Codex side by side: a trend chart, session and weekly pace bars and readings for each, then the menu actions">
 </p>
 
 ```
 s14% · w25% · ⏳3:58
 ```
 
-`s` = session (5-hour rolling), `w` = weekly, `⏳` = time left until the session resets, as `h:mm`. Click it for the details dropdown: the screenshot above, as a single column when only Claude is signed in. Each window gets a trend chart and a pace bar (see below), then the remaining readings and the menu actions.
+`s` = session (5-hour rolling), `w` = weekly, `⏳` = time left until the session resets, as `h:mm`. Click it for the details dropdown: the second screenshot above, as a single column when only Claude is signed in. Each window gets a trend chart and a pace bar (see below), then the remaining readings and the menu actions.
 
 Signed in to the [Codex CLI](https://developers.openai.com/codex/cli/) as well, both are shown — session usage and time left for each, tagged `C` for Claude and `X` for Codex:
 
@@ -22,11 +25,7 @@ C 14% ⏳3:58 · X 83% ⏳2:47
 
 In the two-provider bar each provider's weekly usage is drawn rather than written: its figures sit on a **weekly band** filled to the weekly percentage — four percentages plus two clocks is more width than a menu bar should take. Nothing changes if you don't use Codex: no CLI, or signed out, and the widget stays exactly as it was.
 
-Three things on the bar, all drawn outside the figures so they never cover a number:
-
-<p align="center">
-  <img src="docs/menubar.png" width="366" alt="Close-up of the two-provider menu bar: Claude's orange band filled to 67% with a neon line underneath, Codex's blue band at 4%, a small ▼ above each">
-</p>
+Three things on the bar (first screenshot above), all drawn outside the figures so they never cover a number:
 
 - **Weekly band** — deep orange for Claude, deep blue for Codex, split into seven daily cells and filled to the weekly percentage. Figures over the fill turn white; the empty track is neutral grey, so the band stays visible over any wallpaper.
 - **▼ now** — a small marker above the band at how far through the weekly window you are. Fill past the marker means you're ahead of an even pace. A rolling limit with no reset boundary gets no marker.
