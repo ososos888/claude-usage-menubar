@@ -9,6 +9,10 @@
 #   Current session: 9% used · resets Jul 21 at 6:40pm (Asia/Seoul)
 #   Current week (all models): 24% used · resets Jul 26 at 4am (Asia/Seoul)
 #   Current week (Fable): 0% used        <- model label is dynamic (Opus/Fable/...), reset may be absent
+# 2026-12 (claude 2.1.346) inserts elapsed info before "resets", e.g.
+#   Current session: 5% used · 4h 7m of 5h · resets Dec 14 at 12pm (Asia/Seoul)
+#   Current week (all models): 2% used · day 2 of 7 · resets Dec 20 at 4am (Asia/Seoul)
+# so the reset patterns skip anything between "used" and " · resets".
 set -uo pipefail
 
 DIR="$HOME/.claude-usage"
@@ -102,9 +106,9 @@ TEXT="$(printf '%s' "$CLEAN" | jq -r '.result // empty' 2>/dev/null)"
 
 # Extract fields.
 S_PCT="$(printf '%s\n' "$TEXT"   | sed -n 's/^Current session: \([0-9]*\)% used.*$/\1/p' | head -1)"
-S_RESET="$(printf '%s\n' "$TEXT" | sed -n 's/^Current session: [0-9]*% used · resets \(.*\)$/\1/p' | head -1)"
+S_RESET="$(printf '%s\n' "$TEXT" | sed -n 's/^Current session: [0-9]*% used.* · resets \(.*\)$/\1/p' | head -1)"
 W_PCT="$(printf '%s\n' "$TEXT"   | sed -n 's/^Current week (all models): \([0-9]*\)% used.*$/\1/p' | head -1)"
-W_RESET="$(printf '%s\n' "$TEXT" | sed -n 's/^Current week (all models): [0-9]*% used · resets \(.*\)$/\1/p' | head -1)"
+W_RESET="$(printf '%s\n' "$TEXT" | sed -n 's/^Current week (all models): [0-9]*% used.* · resets \(.*\)$/\1/p' | head -1)"
 M_LINE="$(printf '%s\n' "$TEXT"  | grep 'Current week' | grep -v 'all models' | head -1)"
 M_LABEL="$(printf '%s\n' "$M_LINE" | sed -n 's/^Current week (\([^)]*\)):.*$/\1/p')"
 M_PCT="$(printf '%s\n' "$M_LINE"   | sed -n 's/^Current week ([^)]*): \([0-9]*\)% used.*$/\1/p')"
@@ -135,12 +139,12 @@ jq -n \
   --arg     ts      "$(date -u +%FT%TZ)" \
   '{
      session_pct:            $s_pct,
-     session_reset:          ($s_reset  | select(. != "")),
+     session_reset:          ($s_reset | if . == "" then null else . end),
      session_reset_epoch:    $s_epoch,
      weekly_all_pct:         $w_pct,
-     weekly_all_reset:       ($w_reset  | select(. != "")),
+     weekly_all_reset:       ($w_reset | if . == "" then null else . end),
      weekly_all_reset_epoch: $w_epoch,
-     weekly_model_label:     ($m_label | select(. != "")),
+     weekly_model_label:     ($m_label | if . == "" then null else . end),
      weekly_model_pct:       $m_pct,
      error:                  null,
      collected_at:           $ts,
