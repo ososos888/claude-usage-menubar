@@ -6,6 +6,17 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.9.3] - 2026-12-15
+
+### Fixed
+- **Claude usage stopped updating with Claude Code 2.1.346.** `/usage` now prints elapsed
+  info before the reset time (`5% used · 4h 7m of 5h · resets ...`, `2% used · day 2 of 7 ·
+  resets ...`), so the reset patterns matched nothing. The empty reset string then made jq
+  drop the whole object, `collect.sh` wrote an empty file and kept failing with
+  `encode_empty`, and the menu bar held the last good reading. The patterns now skip anything
+  between "used" and "resets", and an empty field is stored as `null` instead of emptying
+  `usage.json`.
+
 ## [1.9.2] - 2026-12-04
 
 ### Changed
@@ -433,7 +444,8 @@ All notable changes to this project are documented here. This project adheres to
 - Color thresholds in the menu bar (80%+ red, 60%+ orange).
 - Optional SwiftBar plugin (`swiftbar/claude_usage.1m.sh`) for users who prefer SwiftBar.
 
-[Unreleased]: https://github.com/ososos888/claude-usage-menubar/compare/v1.9.2...HEAD
+[Unreleased]: https://github.com/ososos888/claude-usage-menubar/compare/v1.9.3...HEAD
+[1.9.3]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.9.3
 [1.9.2]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.9.2
 [1.9.1]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.9.1
 [1.9.0]: https://github.com/ososos888/claude-usage-menubar/releases/tag/v1.9.0

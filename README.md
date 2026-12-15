@@ -37,7 +37,7 @@ Open usage page
 ✓ Start at login
 ─────────────
 Check for Updates…
-About (v1.9.2)
+About (v1.9.3)
 Quit
 ```
 
@@ -72,7 +72,7 @@ Open usage page        ▸
 ✓ Start at login
 ─────────────
 Check for Updates…
-About (v1.9.2)
+About (v1.9.3)
 Quit
 ```
 
@@ -211,7 +211,7 @@ rm -rf ~/Applications/ClaudeUsageBar.app ~/.claude-usage
 
 ## Versioning
 
-This project follows [Semantic Versioning](https://semver.org/). See [CHANGELOG.md](CHANGELOG.md). Current version: **1.9.2**. Release notes for each version are on the [Releases](https://github.com/ososos888/claude-usage-menubar/releases) page.
+This project follows [Semantic Versioning](https://semver.org/). See [CHANGELOG.md](CHANGELOG.md). Current version: **1.9.3**. Release notes for each version are on the [Releases](https://github.com/ososos888/claude-usage-menubar/releases) page.
 
 ## License
 
